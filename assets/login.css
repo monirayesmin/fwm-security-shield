@@ -1,0 +1,8 @@
+.fwmss-2fa h2{font-size:18px;margin:0 0 10px}
+.fwmss-2fa p{margin-bottom:12px;line-height:1.5}
+.fwmss-qr{text-align:center;margin:10px 0}
+.fwmss-qr svg{width:200px;height:200px;background:#fff;border:1px solid #dcdcde;border-radius:6px}
+.fwmss-secret code{font-size:13px;letter-spacing:1px;word-break:break-all}
+#fwmss_code{font-size:22px;letter-spacing:4px;text-align:center}
+.fwmss-codes{display:grid;grid-template-columns:1fr 1fr;gap:6px;list-style:none;margin:10px 0 16px;padding:0}
+.fwmss-codes code{display:block;text-align:center;padding:6px;font-size:14px;background:#f6f7f7;border-radius:4px}
