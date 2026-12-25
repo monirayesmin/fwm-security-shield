@@ -4,7 +4,7 @@ Tags: security, two-factor, ssl, login, recaptcha
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.3.1
+Stable tag: 1.3.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -107,6 +107,16 @@ QR codes are drawn in the browser with qrcode-generator by Kazuhiko Arase (MIT l
 7. Two-factor login setup with a QR code.
 
 == Changelog ==
+
+= 1.3.2 =
+* Security: fixed a way to log in through wp-login.php while the custom login URL was on.
+* Security: options.php, customize.php and wp-signup.php no longer reveal the custom login URL.
+* Security: XML-RPC logins are refused for accounts that use two-factor login.
+* Security: wrong two-factor codes now count toward the IP lockout, and an account pauses for 15 minutes after 10 wrong codes.
+* Security: Cloudflare and proxy IP headers are only trusted when the request really comes through Cloudflare or a private proxy.
+* Security: usernames are also hidden from the users sitemap and oEmbed data.
+* Turning on two-factor logs out your other sessions.
+* Multisite: the URL replace tool is limited to super admins and to the current site's tables.
 
 = 1.3.1 =
 * Update checks no longer use the GitHub API, so sites on shared servers are not hit by its rate limit.

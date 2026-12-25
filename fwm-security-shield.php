@@ -3,7 +3,7 @@
  * Plugin Name:       FWM Security Shield
  * Plugin URI:        https://fixwpmalware.com/
  * Description:       Security headers, custom login URL, Google reCAPTCHA, smart login lockouts, two-factor login, one-click SSL fix, update control and WordPress hardening. Built by Fix WP Malware.
- * Version:           1.3.1
+ * Version:           1.3.2
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            Fix WP Malware
@@ -15,7 +15,7 @@
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
-define( 'FWMSS_VER', '1.3.1' );
+define( 'FWMSS_VER', '1.3.2' );
 define( 'FWMSS_FILE', __FILE__ );
 define( 'FWMSS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FWMSS_URL', plugin_dir_url( __FILE__ ) );
@@ -107,6 +107,84 @@ final class FWMSS {
 		$merged = wp_parse_args( $new, self::all() );
 		update_option( self::OPT, $merged, true );
 		self::$opts = $merged;
+	}
+
+	/**
+	 * Cloudflare's published IP ranges (cloudflare.com/ips).
+	 *
+	 * @return string[]
+	 */
+	public static function cloudflare_ranges() {
+		return array(
+			'173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18',
+			'108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20', '197.234.240.0/22', '198.41.128.0/17',
+			'162.158.0.0/15', '104.16.0.0/13', '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22',
+			'2400:cb00::/32', '2606:4700::/32', '2803:f800::/32', '2405:b500::/32', '2405:8100::/32',
+			'2a06:98c0::/29', '2c0f:f248::/32',
+		);
+	}
+
+	/**
+	 * Is an IP inside a CIDR range (IPv4 or IPv6)?
+	 *
+	 * @param string $ip   IP address.
+	 * @param string $cidr Range like 1.2.3.0/24.
+	 * @return bool
+	 */
+	public static function ip_in( $ip, $cidr ) {
+		list( $net, $bits ) = array_pad( explode( '/', $cidr, 2 ), 2, null );
+		$a = @inet_pton( $ip ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- invalid input returns false.
+		$b = @inet_pton( $net ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		if ( false === $a || false === $b || strlen( $a ) !== strlen( $b ) ) {
+			return false;
+		}
+		$bits = null === $bits ? strlen( $a ) * 8 : (int) $bits;
+		$full = intdiv( $bits, 8 );
+		$rest = $bits % 8;
+		if ( substr( $a, 0, $full ) !== substr( $b, 0, $full ) ) {
+			return false;
+		}
+		if ( 0 === $rest ) {
+			return true;
+		}
+		$mask = ( 0xFF << ( 8 - $rest ) ) & 0xFF;
+		return ( ord( $a[ $full ] ) & $mask ) === ( ord( $b[ $full ] ) & $mask );
+	}
+
+	/**
+	 * The address that actually connected to this server.
+	 *
+	 * @return string
+	 */
+	public static function remote_addr() {
+		$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? trim( sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) ) : '';
+		return filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : '';
+	}
+
+	/**
+	 * Did this request come through Cloudflare? Only then can Cloudflare headers be trusted.
+	 *
+	 * @return bool
+	 */
+	public static function via_cloudflare() {
+		$ip = self::remote_addr();
+		foreach ( self::cloudflare_ranges() as $r ) {
+			if ( self::ip_in( $ip, $r ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Did this request come from a proxy on a private network (load balancer, local reverse proxy)?
+	 * Only then can X-Forwarded-* headers be trusted.
+	 *
+	 * @return bool
+	 */
+	public static function via_private_proxy() {
+		$ip = self::remote_addr();
+		return '' !== $ip && ! filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE );
 	}
 
 	public static function is_apache_like() {
