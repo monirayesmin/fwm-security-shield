@@ -1,0 +1,51 @@
+# When you publish a GitHub Release (tag like v1.3.1):
+#  1. checks that the tag matches the plugin version
+#  2. builds the client zip and attaches it to the release
+#     -> every client site sees the update within a few hours
+#  3. if the SVN_USERNAME and SVN_PASSWORD secrets are set, uploads the
+#     WordPress.org version to plugins.svn.wordpress.org (after approval)
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
+      SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the tag matches the plugin version
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          PLUGIN=$(grep -m1 -E '^ \* Version:' fwm-security-shield.php | awk '{print $NF}')
+          STABLE=$(grep -m1 -E '^Stable tag:' readme.txt | awk '{print $NF}')
+          echo "Tag: $TAG  Plugin header: $PLUGIN  readme Stable tag: $STABLE"
+          if [ "$TAG" != "$PLUGIN" ] || [ "$TAG" != "$STABLE" ]; then
+            echo "::error::Tag, plugin Version and readme Stable tag must all be the same."
+            exit 1
+          fi
+
+      - name: Build the zips
+        run: bash bin/build.sh "${GITHUB_REPOSITORY}"
+
+      - name: Attach the zips to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/fwm-security-shield-client.zip
+
+      - name: Upload to WordPress.org
+        if: env.SVN_USERNAME != '' && env.SVN_PASSWORD != ''
+        uses: 10up/action-wordpress-plugin-deploy@stable
+        env:
+          SLUG: fwm-security-shield
+          VERSION: ${{ github.ref_name }}
+          BUILD_DIR: dist/wporg/fwm-security-shield
+          ASSETS_DIR: .wordpress-org
