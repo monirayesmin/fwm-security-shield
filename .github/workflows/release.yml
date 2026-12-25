@@ -36,10 +36,33 @@ jobs:
       - name: Build the zips
         run: bash bin/build.sh "${GITHUB_REPOSITORY}"
 
-      - name: Attach the zips to the release
+      - name: Write the update info file
+        env:
+          NOTES: ${{ github.event.release.body }}
+          DATE: ${{ github.event.release.published_at }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["GITHUB_REF_NAME"]
+          info = {
+              "version": tag.lstrip("vV"),
+              "package": f"https://github.com/{repo}/releases/download/{tag}/fwm-security-shield-client.zip",
+              "url": f"https://github.com/{repo}/releases/tag/{tag}",
+              "notes": os.environ.get("NOTES", ""),
+              "date": os.environ.get("DATE", ""),
+          }
+          with open("dist/fwm-security-shield.json", "w") as f:
+              json.dump(info, f, indent=2)
+          print(json.dumps(info, indent=2))
+          PY
+
+      - name: Attach the files to the release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/fwm-security-shield-client.zip
+          files: |
+            dist/fwm-security-shield-client.zip
+            dist/fwm-security-shield.json
 
       - name: Upload to WordPress.org
         if: env.SVN_USERNAME != '' && env.SVN_PASSWORD != ''
