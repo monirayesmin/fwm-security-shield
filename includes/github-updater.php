@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class FWMSS_GitHub_Updater {
 
-	const ASSET = 'fwm-security-shield-client.zip';
+	const INFO  = 'fwm-security-shield.json';
 	const CACHE = 'fwmss_gh_release';
 
 	/**
@@ -50,7 +50,11 @@ class FWMSS_GitHub_Updater {
 	}
 
 	/**
-	 * Latest release from GitHub (cached for 6 hours, 1 hour after an error).
+	 * Latest release info (cached for 6 hours, 1 hour after an error).
+	 *
+	 * Reads fwm-security-shield.json from the latest release's downloads. Release
+	 * downloads are not rate limited like the GitHub API, so many sites on one
+	 * shared server IP can check for updates without problems.
 	 *
 	 * @return array|null
 	 */
@@ -59,32 +63,26 @@ class FWMSS_GitHub_Updater {
 		if ( is_array( $cached ) ) {
 			return empty( $cached['version'] ) ? null : $cached;
 		}
-		$r = wp_remote_get(
-			'https://api.github.com/repos/' . self::repo() . '/releases/latest',
+		$r   = wp_remote_get(
+			'https://github.com/' . self::repo() . '/releases/latest/download/' . self::INFO,
 			array(
-				'timeout' => 10,
-				'headers' => array(
-					'Accept'     => 'application/vnd.github+json',
-					'User-Agent' => 'FWM-Security-Shield/' . FWMSS_VER . '; ' . home_url(),
-				),
+				'timeout'     => 10,
+				'redirection' => 5,
+				'headers'     => array( 'User-Agent' => 'FWM-Security-Shield/' . FWMSS_VER . '; ' . home_url() ),
 			)
 		);
 		$out = array();
 		if ( ! is_wp_error( $r ) && 200 === (int) wp_remote_retrieve_response_code( $r ) ) {
-			$j = json_decode( wp_remote_retrieve_body( $r ), true );
-			if ( is_array( $j ) && ! empty( $j['tag_name'] ) && empty( $j['draft'] ) && empty( $j['prerelease'] ) ) {
-				foreach ( (array) ( isset( $j['assets'] ) ? $j['assets'] : array() ) as $a ) {
-					if ( isset( $a['name'], $a['browser_download_url'] ) && self::ASSET === $a['name'] ) {
-						$out = array(
-							'version' => ltrim( (string) $j['tag_name'], 'vV' ),
-							'package' => (string) $a['browser_download_url'],
-							'url'     => isset( $j['html_url'] ) ? (string) $j['html_url'] : 'https://github.com/' . self::repo(),
-							'notes'   => isset( $j['body'] ) ? (string) $j['body'] : '',
-							'date'    => isset( $j['published_at'] ) ? (string) $j['published_at'] : '',
-						);
-						break;
-					}
-				}
+			$j    = json_decode( wp_remote_retrieve_body( $r ), true );
+			$host = 'https://github.com/' . self::repo() . '/';
+			if ( is_array( $j ) && ! empty( $j['version'] ) && ! empty( $j['package'] ) && 0 === strpos( (string) $j['package'], $host ) ) {
+				$out = array(
+					'version' => preg_replace( '/[^0-9A-Za-z.\-]/', '', ltrim( (string) $j['version'], 'vV' ) ),
+					'package' => esc_url_raw( (string) $j['package'] ),
+					'url'     => isset( $j['url'] ) ? esc_url_raw( (string) $j['url'] ) : $host,
+					'notes'   => isset( $j['notes'] ) ? (string) $j['notes'] : '',
+					'date'    => isset( $j['date'] ) ? (string) $j['date'] : '',
+				);
 			}
 		}
 		set_site_transient( self::CACHE, $out, $out ? 6 * HOUR_IN_SECONDS : HOUR_IN_SECONDS );
