@@ -20,6 +20,9 @@ class FWMSS_2FA {
 	const META_PENDING = '_fwmss_2fa_pending';
 	const META_BACKUP  = '_fwmss_2fa_backup';
 	const META_LAST    = '_fwmss_2fa_last';
+	const META_FAILS   = '_fwmss_2fa_fails';
+	const USER_MAX     = 10; // Wrong codes per account before it is paused.
+	const USER_PAUSE   = 15; // Minutes.
 	const ACTION       = 'fwmss_2fa';
 	const MAX_TRIES    = 5;
 
@@ -41,6 +44,52 @@ class FWMSS_2FA {
 		add_action( 'login_form_' . self::ACTION, array( __CLASS__, 'login_step' ) );
 		add_filter( 'wp_is_application_passwords_available_for_user', array( __CLASS__, 'app_passwords' ), 10, 2 );
 		add_filter( 'wp_login_errors', array( __CLASS__, 'login_notices' ) );
+		add_filter( 'authenticate', array( __CLASS__, 'block_xmlrpc' ), 100 );
+	}
+
+	/**
+	 * XML-RPC logins have no second step, so they would skip two-factor. Refuse them
+	 * for accounts that use (or must use) two-factor login.
+	 *
+	 * @param WP_User|WP_Error|null $user Result so far.
+	 * @return WP_User|WP_Error|null
+	 */
+	public static function block_xmlrpc( $user ) {
+		if ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST && $user instanceof WP_User && ( self::enabled_for( $user->ID ) || self::required_for( $user ) ) ) {
+			return new WP_Error( 'fwmss_2fa_xmlrpc', __( 'This account uses two-factor login, so XML-RPC logins are turned off for it.', 'fwm-security-shield' ) );
+		}
+		return $user;
+	}
+
+	/**
+	 * Seconds this account is paused after too many wrong codes, or 0.
+	 *
+	 * @param int $user_id User ID.
+	 * @return int
+	 */
+	private static function paused_for( $user_id ) {
+		$f = get_user_meta( $user_id, self::META_FAILS, true );
+		return ( is_array( $f ) && ! empty( $f['until'] ) && $f['until'] > time() ) ? (int) ( $f['until'] - time() ) : 0;
+	}
+
+	/**
+	 * Count a wrong code for the account (stops guessing spread over many IPs).
+	 *
+	 * @param int $user_id User ID.
+	 * @return bool True when the account is now paused.
+	 */
+	private static function count_user_failure( $user_id ) {
+		$f = get_user_meta( $user_id, self::META_FAILS, true );
+		$f = is_array( $f ) ? $f : array( 'n' => 0, 'until' => 0 );
+		if ( ! empty( $f['until'] ) && $f['until'] <= time() ) {
+			$f = array( 'n' => 0, 'until' => 0 );
+		}
+		++$f['n'];
+		if ( $f['n'] >= self::USER_MAX ) {
+			$f = array( 'n' => 0, 'until' => time() + self::USER_PAUSE * MINUTE_IN_SECONDS );
+		}
+		update_user_meta( $user_id, self::META_FAILS, $f );
+		return ! empty( $f['until'] );
 	}
 
 	/**
@@ -55,6 +104,9 @@ class FWMSS_2FA {
 			$errors->add( 'fwmss_2fa', esc_html__( 'Your two-factor login timed out. Please log in again.', 'fwm-security-shield' ) );
 		} elseif ( 'tries' === $why ) {
 			$errors->add( 'fwmss_2fa', esc_html__( 'Too many wrong codes. Please log in again with your password.', 'fwm-security-shield' ) );
+		} elseif ( 'paused' === $why ) {
+			/* translators: %d: minutes. */
+			$errors->add( 'fwmss_2fa', esc_html( sprintf( __( 'Too many wrong two-factor codes for this account. Two-factor login is paused for %d minutes.', 'fwm-security-shield' ), self::USER_PAUSE ) ) );
 		}
 		return $errors;
 	}
@@ -253,7 +305,7 @@ class FWMSS_2FA {
 	 * @param int $user_id User ID.
 	 */
 	public static function disable_for( $user_id ) {
-		foreach ( array( self::META_SECRET, self::META_PENDING, self::META_BACKUP, self::META_LAST ) as $k ) {
+		foreach ( array( self::META_SECRET, self::META_PENDING, self::META_BACKUP, self::META_LAST, self::META_FAILS ) as $k ) {
 			delete_user_meta( $user_id, $k );
 		}
 	}
@@ -287,6 +339,11 @@ class FWMSS_2FA {
 		}
 		wp_clear_auth_cookie();
 		wp_set_current_user( 0 );
+
+		if ( ! $setup && self::paused_for( $user->ID ) ) {
+			wp_safe_redirect( add_query_arg( 'fwmss_2fa', 'paused', wp_login_url() ) );
+			exit;
+		}
 
 		// phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.NonceVerification.Recommended -- the login form has no nonce; the password was just checked.
 		$redirect = isset( $_REQUEST['redirect_to'] ) ? esc_url_raw( wp_unslash( $_REQUEST['redirect_to'] ) ) : admin_url();
@@ -341,6 +398,12 @@ class FWMSS_2FA {
 		}
 
 		$setup = ! self::enabled_for( $user->ID );
+		if ( ! $setup && self::paused_for( $user->ID ) ) {
+			delete_transient( $key );
+			self::token_cookie( '' );
+			wp_safe_redirect( add_query_arg( 'fwmss_2fa', 'paused', wp_login_url() ) );
+			exit;
+		}
 		if ( ! $posted ) {
 			self::render( $user, $token, $setup ? 'setup' : 'code', '' );
 			exit;
@@ -361,7 +424,18 @@ class FWMSS_2FA {
 			$ok = self::verify( (string) get_user_meta( $user->ID, self::META_SECRET, true ), $code, $user->ID ) || self::use_backup( $user->ID, $code );
 		}
 		if ( $ok ) {
+			delete_user_meta( $user->ID, self::META_FAILS );
 			self::finish( $user, $t, $key );
+		}
+
+		// Wrong code: counts toward the IP lockout and the per-account pause.
+		$ip_locked   = FWMSS_Limiter::count_failure( $user->user_login );
+		$user_paused = ! $setup && self::count_user_failure( $user->ID );
+		if ( $ip_locked || $user_paused ) {
+			delete_transient( $key );
+			self::token_cookie( '' );
+			wp_safe_redirect( add_query_arg( 'fwmss_2fa', $user_paused ? 'paused' : 'tries', wp_login_url() ) );
+			exit;
 		}
 
 		++$t['tries'];
@@ -387,6 +461,12 @@ class FWMSS_2FA {
 	 * @param string  $key  Transient key.
 	 */
 	private static function finish( $user, $t, $key ) {
+		if ( FWMSS_Limiter::locked_for() ) {
+			delete_transient( $key );
+			self::token_cookie( '' );
+			wp_safe_redirect( add_query_arg( 'fwmss_2fa', 'tries', wp_login_url() ) );
+			exit;
+		}
 		delete_transient( $key );
 		self::token_cookie( '' );
 		wp_set_auth_cookie( $user->ID, ! empty( $t['remember'] ) );
@@ -530,7 +610,9 @@ class FWMSS_2FA {
 				update_user_meta( $uid, self::META_SECRET, $pending );
 				delete_user_meta( $uid, self::META_PENDING );
 				set_transient( 'fwmss_2fa_codes_' . $uid, self::new_backup_codes( $uid ), 5 * MINUTE_IN_SECONDS );
-				$msg = __( 'Two-factor login is on.', 'fwm-security-shield' );
+				// Log out every other session, so nobody stays logged in without the code.
+				WP_Session_Tokens::get_instance( $uid )->destroy_others( wp_get_session_token() );
+				$msg = __( 'Two-factor login is on. Your other sessions were logged out.', 'fwm-security-shield' );
 			} else {
 				$msg = __( 'That code is not right. Check the time on your phone and try again.', 'fwm-security-shield' );
 			}

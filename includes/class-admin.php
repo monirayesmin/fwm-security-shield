@@ -469,6 +469,11 @@ class FWMSS_Admin {
 		self::toggle( 'lim_notify', 'Email the admin when an IP is blocked for 60 minutes or more' );
 		$src = FWMSS::opt( 'lim_ip_source' );
 		echo '<label class="fwmss-text"><span>How to read the visitor IP</span><select name="lim_ip_source"><option value="remote"' . selected( $src, 'remote', false ) . '>REMOTE_ADDR (default, safest)</option><option value="cf"' . selected( $src, 'cf', false ) . '>Cloudflare (CF-Connecting-IP)</option><option value="xff"' . selected( $src, 'xff', false ) . '>Proxy / CDN (X-Forwarded-For)</option></select></label>';
+		if ( 'cf' === $src && ! FWMSS::via_cloudflare() ) {
+			echo '<p class="fwmss-warn">Your connection is not coming through Cloudflare, so the Cloudflare header is ignored and REMOTE_ADDR is used. This stops attackers from faking their IP.</p>';
+		} elseif ( 'xff' === $src && ! FWMSS::via_private_proxy() ) {
+			echo '<p class="fwmss-warn">No proxy was detected in front of this site, so X-Forwarded-For is ignored and REMOTE_ADDR is used. This stops attackers from faking their IP.</p>';
+		}
 		echo '<p class="fwmss-note">Your IP right now: <code>' . esc_html( FWMSS_Limiter::ip() ) . '</code>. If this shows your host\'s or CDN\'s address instead of yours, switch the option above.</p>';
 		echo '<label class="fwmss-text"><span>Never block these IPs (one per line)</span><textarea name="lim_whitelist" rows="3">' . esc_textarea( (string) FWMSS::opt( 'lim_whitelist' ) ) . '</textarea></label>';
 		echo '</div></div></div>';

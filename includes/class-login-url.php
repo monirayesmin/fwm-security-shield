@@ -86,7 +86,8 @@ class FWMSS_Login_URL {
 		list( , $path ) = self::request_path();
 
 		// Password-protected post form posts to wp-login.php?action=postpass: let it through.
-		if ( isset( $_GET['action'] ) && 'postpass' === $_GET['action'] && isset( $_POST['post_password'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing -- login page routing, WordPress itself checks this request.
+		// Check $_REQUEST, which is what wp-login.php reads: a POSTed "action" overrides the URL one.
+		if ( isset( $_GET['action'], $_REQUEST['action'] ) && 'postpass' === $_GET['action'] && 'postpass' === $_REQUEST['action'] && isset( $_POST['post_password'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing -- login page routing, WordPress itself checks this request.
 			return;
 		}
 
@@ -165,6 +166,15 @@ class FWMSS_Login_URL {
 	}
 
 	public static function filter_redirect( $location, $status ) {
+		global $pagenow;
+		// A logged-out visitor sent to the login page from anywhere else (options.php,
+		// customize.php, wp-signup.php...) would learn the hidden address. Block instead.
+		$loc    = (string) $location;
+		$to_new = self::rel( $loc ) === self::rel( self::url() ) || ( ! get_option( 'permalink_structure' ) && false !== strpos( $loc, '?' . self::slug() ) );
+		if ( ( false !== strpos( $loc, 'wp-login.php' ) || $to_new ) && false === strpos( $loc, 'action=postpass' )
+			&& 'wp-login.php' !== $pagenow && ! is_user_logged_in() ) {
+			return 'home' === FWMSS::opt( 'login_block' ) ? home_url( '/' ) : home_url( '/fwmss-page-not-found/' );
+		}
 		return self::swap( $location );
 	}
 

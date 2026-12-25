@@ -47,7 +47,8 @@ class FWMSS_SSL {
 		$proto  = isset( $_SERVER['HTTP_X_FORWARDED_PROTO'] ) ? strtolower( sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_FORWARDED_PROTO'] ) ) ) : '';
 		$fssl   = isset( $_SERVER['HTTP_X_FORWARDED_SSL'] ) ? strtolower( sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_FORWARDED_SSL'] ) ) ) : '';
 		$cfv    = isset( $_SERVER['HTTP_CF_VISITOR'] ) ? strtolower( sanitize_text_field( wp_unslash( $_SERVER['HTTP_CF_VISITOR'] ) ) ) : '';
-		$is_ssl = ( false !== strpos( $proto, 'https' ) ) || 'on' === $fssl || false !== strpos( $cfv, 'https' );
+		$private = FWMSS::via_private_proxy();
+		$is_ssl  = ( $private && ( false !== strpos( $proto, 'https' ) || 'on' === $fssl ) ) || ( false !== strpos( $cfv, 'https' ) && FWMSS::via_cloudflare() );
 		if ( $is_ssl ) {
 			$_SERVER['HTTPS'] = 'on';
 		}
@@ -188,7 +189,7 @@ class FWMSS_SSL {
 	 */
 	private static function guard() {
 		check_ajax_referer( 'fwmss_ajax', 'nonce' );
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'manage_options' ) || ( is_multisite() && ! is_super_admin() ) ) {
 			wp_send_json_error( array( 'message' => __( 'You are not allowed to do this.', 'fwm-security-shield' ) ), 403 );
 		}
 	}
@@ -254,7 +255,15 @@ class FWMSS_SSL {
 		$out = array();
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$names = $wpdb->get_col( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $wpdb->prefix ) . '%' ) );
+		$skip = array();
+		if ( is_multisite() ) {
+			// Only this site's own tables: never other sites' tables or the shared network tables.
+			$skip = array_values( $wpdb->tables( 'global' ) );
+		}
 		foreach ( (array) $names as $t ) {
+			if ( is_multisite() && ( in_array( $t, $skip, true ) || preg_match( '/^' . preg_quote( $wpdb->prefix, '/' ) . '\d+_/', $t ) ) ) {
+				continue;
+			}
 			if ( ! preg_match( '/^[A-Za-z0-9_$]+$/', $t ) ) {
 				continue;
 			}

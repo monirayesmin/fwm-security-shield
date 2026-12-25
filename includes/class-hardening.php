@@ -30,6 +30,9 @@ class FWMSS_Hardening {
 
 		if ( $o['h_rest_users'] ) {
 			add_filter( 'rest_endpoints', array( __CLASS__, 'rest_users' ) );
+			// Usernames also show in the users sitemap and in oEmbed data.
+			add_filter( 'wp_sitemaps_add_provider', array( __CLASS__, 'no_user_sitemap' ), 10, 2 );
+			add_filter( 'oembed_response_data', array( __CLASS__, 'oembed_no_author' ) );
 		}
 
 		if ( $o['h_author_scan'] ) {
@@ -73,6 +76,28 @@ class FWMSS_Hardening {
 			if ( 0 === strpos( $route, '/wp/v2/users' ) ) { unset( $endpoints[ $route ] ); }
 		}
 		return $endpoints;
+	}
+
+	/**
+	 * Remove the users sitemap (it lists author URLs that contain usernames).
+	 *
+	 * @param WP_Sitemaps_Provider|false $provider Provider.
+	 * @param string                     $name     Provider name.
+	 * @return WP_Sitemaps_Provider|false
+	 */
+	public static function no_user_sitemap( $provider, $name ) {
+		return 'users' === $name ? false : $provider;
+	}
+
+	/**
+	 * Remove the author name and URL from oEmbed data.
+	 *
+	 * @param array $data oEmbed data.
+	 * @return array
+	 */
+	public static function oembed_no_author( $data ) {
+		unset( $data['author_name'], $data['author_url'] );
+		return $data;
 	}
 
 	public static function author_scan() {

@@ -86,12 +86,15 @@ class FWMSS_Limiter {
 
 	public static function ip() {
 		$src = FWMSS::opt( 'lim_ip_source' );
-		$ip  = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
-		if ( 'cf' === $src && ! empty( $_SERVER['HTTP_CF_CONNECTING_IP'] ) ) {
+		$ip  = FWMSS::remote_addr();
+		// Proxy headers are only trusted when the request really came through that proxy,
+		// otherwise anyone could fake them to dodge lockouts or to block someone else.
+		if ( 'cf' === $src && ! empty( $_SERVER['HTTP_CF_CONNECTING_IP'] ) && FWMSS::via_cloudflare() ) {
 			$ip = sanitize_text_field( wp_unslash( $_SERVER['HTTP_CF_CONNECTING_IP'] ) );
-		} elseif ( 'xff' === $src && ! empty( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) {
-			$parts = explode( ',', sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) );
-			$ip    = trim( $parts[0] );
+		} elseif ( 'xff' === $src && ! empty( $_SERVER['HTTP_X_FORWARDED_FOR'] ) && FWMSS::via_private_proxy() ) {
+			// The right-most address was added by our own proxy; the ones before it can be faked.
+			$parts = array_map( 'trim', explode( ',', sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) ) );
+			$ip    = (string) end( $parts );
 		}
 		$ip = trim( $ip );
 		return filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : '0.0.0.0';
@@ -130,6 +133,53 @@ class FWMSS_Limiter {
 		}
 		/* translators: %d: number of minutes. */
 		return sprintf( _n( '%d minute', '%d minutes', $m, 'fwm-security-shield' ), $m );
+	}
+
+	/**
+	 * Is this visitor blocked right now? Returns seconds left, or 0.
+	 *
+	 * @return int
+	 */
+	public static function locked_for() {
+		if ( ! FWMSS::opt( 'lim_enable' ) ) {
+			return 0;
+		}
+		$ip = self::ip();
+		if ( self::whitelisted( $ip ) ) {
+			return 0;
+		}
+		$s = self::state( $ip );
+		return $s['until'] > time() ? (int) ( $s['until'] - time() ) : 0;
+	}
+
+	/**
+	 * Count a failed attempt that is not a password (e.g. a wrong two-factor code).
+	 * Uses the same tiers as wrong passwords. Returns true when the visitor is now blocked.
+	 *
+	 * @param string $username User login.
+	 * @return bool
+	 */
+	public static function count_failure( $username ) {
+		if ( ! FWMSS::opt( 'lim_enable' ) ) {
+			return false;
+		}
+		$ip = self::ip();
+		if ( self::whitelisted( $ip ) ) {
+			return false;
+		}
+		$s = self::state( $ip );
+		list( $allowed, $minutes ) = self::tier( $s['level'] );
+		++$s['fails'];
+		if ( $s['fails'] >= $allowed ) {
+			++$s['level'];
+			$s['fails'] = 0;
+			$s['until'] = time() + $minutes * MINUTE_IN_SECONDS;
+			self::store( $ip, $s );
+			self::record( $ip, (string) $username, $minutes, $s['until'] );
+			return true;
+		}
+		self::store( $ip, $s );
+		return false;
 	}
 
 	public static function authenticate( $user, $username, $password ) {
