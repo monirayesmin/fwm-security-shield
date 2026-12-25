@@ -1,0 +1,139 @@
+=== FWM Security Shield ===
+Contributors: fixwpmalware
+Tags: security, two-factor, ssl, login, recaptcha
+Requires at least: 5.8
+Tested up to: 7.2
+Requires PHP: 7.4
+Stable tag: 1.3.0
+License: GPLv2 or later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+
+Security headers, two-factor login, custom login URL, reCAPTCHA, login lockouts, one-click SSL fix and update control in one light plugin.
+
+== Description ==
+
+FWM Security Shield brings the fixes we apply by hand on hacked and unsafe WordPress sites into one simple settings screen. Every option can be switched on or off on its own.
+
+= Security headers =
+* HSTS, Content-Security-Policy, X-Frame-Options, X-Content-Type-Options, Referrer-Policy and Permissions-Policy.
+* Removes the X-Powered-By header.
+* Written to .htaccess on Apache and LiteSpeed, or sent by WordPress on other servers.
+
+= Login protection =
+* Custom login URL: hides wp-login.php and /wp-admin/ from visitors who are not logged in.
+* Google reCAPTCHA v2 on the login, lost password and registration forms (optional, uses your own keys).
+* Login lockouts that get longer: by default 3 wrong logins = 5 minutes, 3 more = 15 minutes, 3 more = 60 minutes.
+* The login page shows how many wrong attempts are left and how long a block lasts.
+* Lockout log, manual unlock, IP whitelist and optional email alerts.
+
+= Two-factor login (2FA) =
+* Works with Google Authenticator, Microsoft Authenticator, Authy, 2FAS and any TOTP app.
+* Each user sets it up on their profile by scanning a QR code. Nothing is sent to an outside service.
+* Require it for chosen roles: those users set it up at their next login.
+* 10 one-time backup codes, protection against reused codes, and a limit of 5 wrong codes per login.
+* Admins can reset two-factor for any user. Emergency switch: `define( 'FWMSS_DISABLE_2FA', true );`
+
+= SSL & HTTPS =
+* One-click SSL fix: checks the certificate, updates http:// links in the database, switches the site address to https and turns on the redirect.
+* Choose the redirect method: no redirect, 301 PHP redirect (every server) or 301 .htaccess redirect (Apache and LiteSpeed).
+* Mixed content fixer: rewrites http:// links to your own site as https:// while pages load.
+* Works behind proxies, CDNs and Cloudflare without redirect loops.
+* Update site address (URL): replace any old URL with a new one across the whole database. Works with any page builder (Elementor, Divi, WPBakery, Beaver Builder, Bricks, Oxygen, the block editor) and is safe for serialized data and JSON. Includes a test run that changes nothing.
+
+= Update control =
+* Allow or block updates for WordPress core, each plugin and each theme.
+* Block all plugin or all theme updates with one switch.
+* Blocked items show no update in WordPress and are never auto-updated.
+
+= Hardening =
+* Block XML-RPC, hide the WordPress version, hide the REST API user list, block author scans.
+* Block readme.html, license.txt and wp-config-sample.php.
+* Block PHP files in the uploads folder, turn off directory listing.
+* Turn off the theme and plugin file editor and application passwords.
+
+== Installation ==
+
+1. Upload the plugin through Plugins > Add New > Upload Plugin, or install it from the plugin directory.
+2. Activate it.
+3. Go to Security Shield in the admin menu and click "Apply recommended settings", or set each option yourself.
+
+== Frequently Asked Questions ==
+
+= I set a custom login URL and forgot it. How do I get back in? =
+Add this line to wp-config.php:
+`define( 'FWMSS_DISABLE_LOGIN_URL', true );`
+Or rename the folder wp-content/plugins/fwm-security-shield by FTP or your hosting file manager.
+
+= I lost my phone and my backup codes. =
+Add `define( 'FWMSS_DISABLE_2FA', true );` to wp-config.php, log in, turn two-factor off on your profile, then remove the line and set it up again.
+
+= Should I make a backup before the SSL fix or URL replace? =
+Yes. Both change links in your database. Make a full database backup first, and use the test run to see how many links will change.
+
+= The SSL check fails, but my site opens fine on https. =
+Some hosts do not let a site call itself. If the https address shows a padlock in your browser, you can continue anyway.
+
+= Does it work with caching plugins? =
+Yes. After saving, the plugin clears LiteSpeed Cache, WP Rocket, W3 Total Cache and WP Super Cache when they are active.
+
+== External services ==
+
+This plugin can connect to Google reCAPTCHA, a service by Google, to tell humans and bots apart on the login, lost password and registration forms. It is off by default and only runs after you turn it on and enter your own reCAPTCHA keys.
+
+* When a visitor opens one of those forms, the reCAPTCHA script is loaded from google.com.
+* When the form is sent, the reCAPTCHA response token, your secret key and the visitor's IP address are sent to https://www.google.com/recaptcha/api/siteverify to check the answer.
+
+Google's terms of service: https://policies.google.com/terms
+Google's privacy policy: https://policies.google.com/privacy
+
+The SSL check in the one-click fix sends one request from your site to its own https address. No data goes to anyone else.
+
+The "Check SSL" button on the SSL & HTTPS screen is a plain link that opens https://fixwpmalware.com/ssl-certificate-checker/ with your site address in a new tab. Nothing is sent unless you click it.
+
+The "Test this site with the free scanner" button on the plugin's overview screen is a plain link that opens https://fixwpmalware.com/free-website-security-scan/ with your site address in a new tab. Nothing is sent unless you click it.
+
+== Credits ==
+
+QR codes are drawn in the browser with qrcode-generator by Kazuhiko Arase (MIT license), included as assets/qrcode.js.
+
+== Screenshots ==
+
+1. Overview with security score and recommended settings.
+2. SSL & HTTPS: one-click SSL fix, redirect and mixed content fixer.
+3. Update site address (URL) with a test run.
+4. Login protection: custom login URL, reCAPTCHA and lockout tiers.
+5. Hardening options.
+6. Update control for core, plugins and themes.
+7. Two-factor login setup with a QR code.
+
+== Changelog ==
+
+= 1.3.0 =
+* New: two-factor login with authenticator apps, backup codes and required roles.
+* New: sub-menus in the Login Protection and Updates tabs.
+
+= 1.2.0 =
+* New: Updates tab to allow or block updates for WordPress core, each plugin and each theme.
+* New: choose the HTTPS redirect method (PHP or .htaccess).
+* New: login page shows wrong attempts left and the block time, even when another plugin rewrites login errors.
+* "Check SSL" now opens the free SSL certificate checker.
+* Fix: "Apply recommended settings" no longer turns off the HTTPS settings.
+
+= 1.1.0 =
+* New: SSL & HTTPS tab with one-click SSL fix, http to https redirect, mixed content fixer and proxy/Cloudflare detection.
+* New: Update site address (URL) tool for the whole database, safe for serialized data, JSON and all page builders, with a test run.
+* .htaccess rules now go at the top of the file and use the WordPress filesystem API.
+
+= 1.0.0 =
+* First release.
+
+== Upgrade Notice ==
+
+= 1.3.0 =
+Adds two-factor login.
+
+= 1.2.0 =
+Adds update control and a choice of redirect method.
+
+= 1.1.0 =
+Adds the one-click SSL fix and the database URL replace tool.
