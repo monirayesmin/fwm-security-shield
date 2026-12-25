@@ -33,6 +33,8 @@ class FWMSS_GitHub_Updater {
 		add_filter( 'plugins_api', array( __CLASS__, 'details' ), 20, 3 );
 		add_action( 'upgrader_process_complete', array( __CLASS__, 'flush' ), 10, 0 );
 		add_action( 'delete_site_transient_update_plugins', array( __CLASS__, 'flush' ) );
+		// Dashboard > Updates (and its "Check again" button) always asks GitHub fresh.
+		add_action( 'load-update-core.php', array( __CLASS__, 'flush' ), 1 );
 	}
 
 	/**
