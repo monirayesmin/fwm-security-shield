@@ -4,7 +4,7 @@ Tags: security, two-factor, ssl, login, recaptcha
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.3.0
+Stable tag: 1.3.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -107,6 +107,9 @@ QR codes are drawn in the browser with qrcode-generator by Kazuhiko Arase (MIT l
 7. Two-factor login setup with a QR code.
 
 == Changelog ==
+
+= 1.3.1 =
+* Update checks no longer use the GitHub API, so sites on shared servers are not hit by its rate limit.
 
 = 1.3.0 =
 * New: two-factor login with authenticator apps, backup codes and required roles.
