@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "updated": "2026-12-26",
+  "note": "Extra malware patterns for FWM Security, loaded by every site once a day. Each item: id, name, re (PHP regex with delimiters), sev (critical or suspicious), ext (comma list from php,js,html,htaccess).",
+  "signatures": []
+}
