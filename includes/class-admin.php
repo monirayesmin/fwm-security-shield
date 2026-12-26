@@ -11,9 +11,11 @@ class FWMSS_Admin {
 		'overview'  => 'Overview',
 		'headers'   => 'Security Headers',
 		'login'     => 'Login Protection',
+		'firewall'  => 'Firewall',
 		'ssl'       => 'SSL & HTTPS',
 		'hardening' => 'Hardening',
 		'updates'   => 'Updates',
+		'scan'      => 'Malware Scan',
 		'lockouts'  => 'Lockouts',
 	);
 
@@ -27,11 +29,16 @@ class FWMSS_Admin {
 			),
 			'login'     => array(
 				'login_url_enable' => 'bool', 'login_slug' => 'slug', 'login_block' => 'block',
-				'cap_enable' => 'bool', 'cap_site' => 'key', 'cap_secret' => 'key', 'cap_login' => 'bool', 'cap_lost' => 'bool', 'cap_register' => 'bool',
+				'cap_enable' => 'bool', 'cap_site' => 'key', 'cap_secret' => 'key', 'cap_login' => 'bool', 'cap_lost' => 'bool', 'cap_register' => 'bool', 'cap_forms' => 'bool', 'cap_comments' => 'bool',
 				'lim_enable' => 'bool', 'lim_t1_attempts' => 'int', 'lim_t1_minutes' => 'int', 'lim_t2_attempts' => 'int', 'lim_t2_minutes' => 'int',
 				'lim_t3_attempts' => 'int', 'lim_t3_minutes' => 'int', 'lim_reset_hours' => 'int', 'lim_generic' => 'bool', 'lim_notify' => 'bool',
 				'lim_ip_source' => 'ipsrc', 'lim_whitelist' => 'ips',
 				'tfa_enable' => 'bool', 'tfa_roles' => 'roles',
+			),
+			'firewall'  => array(
+				'fw_enable' => 'bool', 'fw_rules' => 'bool', 'fw_bots' => 'bool', 'fw_block_ips' => 'cidrs', 'fw_allow_ips' => 'cidrs', 'fw_message' => 'line',
+				'geo_enable' => 'bool', 'geo_scope' => 'gscope', 'geo_mode' => 'gmode', 'geo_countries' => 'countries', 'geo_source' => 'gsrc',
+				'geo_tor' => 'bool', 'geo_unknown' => 'bool', 'geo_bots' => 'bool',
 			),
 			'ssl'       => array(
 				'ssl_redirect' => 'redir', 'ssl_mixed' => 'bool', 'ssl_proxy' => 'bool',
@@ -45,6 +52,7 @@ class FWMSS_Admin {
 
 	public static function init() {
 		add_action( 'admin_menu', array( __CLASS__, 'menu' ) );
+		add_action( 'admin_head', array( __CLASS__, 'menu_icon_css' ) );
 		add_action( 'admin_init', array( __CLASS__, 'handle' ) );
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'assets' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( FWMSS_FILE ), array( __CLASS__, 'links' ) );
@@ -59,8 +67,12 @@ class FWMSS_Admin {
 		return add_query_arg( array_merge( array( 'page' => self::SLUG, 'tab' => $tab ), $args ), admin_url( 'admin.php' ) );
 	}
 
+	public static function menu_icon_css() {
+		echo '<style>#adminmenu .toplevel_page_' . esc_attr( self::SLUG ) . ' .wp-menu-image img{opacity:1;width:20px;height:20px;padding-top:7px}</style>';
+	}
+
 	public static function menu() {
-		add_menu_page( 'FWM Security Shield', 'Security Shield', 'manage_options', self::SLUG, array( __CLASS__, 'page' ), 'dashicons-shield', 81 );
+		add_menu_page( 'FWM Security', 'FWM Security', 'manage_options', self::SLUG, array( __CLASS__, 'page' ), FWMSS_URL . 'assets/logo-20.png', 81 );
 	}
 
 	public static function assets( $hook ) {
@@ -73,6 +85,9 @@ class FWMSS_Admin {
 			array(
 				'ajax'  => admin_url( 'admin-ajax.php' ),
 				'nonce' => wp_create_nonce( 'fwmss_ajax' ),
+				'report' => get_option( FWMSS_Scanner::REPORT, null ),
+				'dl'     => wp_nonce_url( admin_url( 'admin-post.php?action=fwmss_scan_report' ), 'fwmss_scan_report' ),
+				'help'   => 'https://fixwpmalware.com/services/wordpress-malware-removal/',
 				'i18n'  => array(
 					'checking'  => __( 'Checking the SSL certificate…', 'fwm-security-shield' ),
 					'replacing' => __( 'Updating links in the database…', 'fwm-security-shield' ),
@@ -114,6 +129,17 @@ class FWMSS_Admin {
 		if ( 'clearlog' === $action ) {
 			delete_option( FWMSS_Limiter::LOG );
 			wp_safe_redirect( self::url( 'lockouts', array( 'fwmss_msg' => 'cleared' ) ) );
+			exit;
+		}
+		if ( 'fwlog_clear' === $action ) {
+			delete_option( FWMSS_Firewall::LOG );
+			wp_safe_redirect( self::url( 'firewall', array( 'fwmss_msg' => 'cleared' ) ) );
+			exit;
+		}
+		if ( 'geo_update' === $action ) {
+			$r = FWMSS_Firewall::download_geo();
+			set_transient( 'fwmss_notes_' . get_current_user_id(), array( true === $r ? 'Country database updated.' : esc_html( 'Country database: ' . $r ) ), 60 );
+			wp_safe_redirect( self::url( 'firewall' ) );
 			exit;
 		}
 		if ( 'updates' === $action ) {
@@ -166,6 +192,22 @@ class FWMSS_Admin {
 					$ips = preg_split( '/[\s,]+/', (string) $raw, -1, PREG_SPLIT_NO_EMPTY );
 					$new[ $key ] = implode( "\n", array_filter( $ips, function ( $i ) { return (bool) filter_var( $i, FILTER_VALIDATE_IP ); } ) );
 					break;
+				case 'cidrs':
+					$ips = preg_split( '/[\s,]+/', (string) $raw, -1, PREG_SPLIT_NO_EMPTY );
+					$new[ $key ] = implode( "\n", array_filter( $ips, function ( $i ) {
+						if ( false === strpos( $i, '/' ) ) { return (bool) filter_var( $i, FILTER_VALIDATE_IP ); }
+						list( $a, $m ) = explode( '/', $i, 2 );
+						return filter_var( $a, FILTER_VALIDATE_IP ) && ctype_digit( $m ) && (int) $m <= ( false !== strpos( $a, ':' ) ? 128 : 32 );
+					} ) );
+					break;
+				case 'line':   $new[ $key ] = sanitize_text_field( (string) $raw ); break;
+				case 'gscope': $new[ $key ] = 'site' === $raw ? 'site' : 'login'; break;
+				case 'gmode':  $new[ $key ] = 'allow' === $raw ? 'allow' : 'block'; break;
+				case 'gsrc':   $new[ $key ] = in_array( $raw, array( 'auto', 'cloudflare', 'database' ), true ) ? $raw : 'auto'; break;
+				case 'countries':
+					$valid = array_keys( include FWMSS_DIR . 'includes/countries.php' );
+					$new[ $key ] = implode( ',', array_values( array_intersect( array_map( 'strtoupper', array_map( 'sanitize_key', (array) $raw ) ), $valid ) ) );
+					break;
 				case 'slug':
 					$new[ $key ] = sanitize_title( (string) $raw );
 					break;
@@ -189,6 +231,34 @@ class FWMSS_Admin {
 			}
 		}
 
+		if ( 'firewall' === $tab ) {
+			$me = FWMSS_Limiter::ip();
+			foreach ( array_filter( explode( "\n", $new['fw_block_ips'] ) ) as $e ) {
+				if ( $e === $me || ( false !== strpos( $e, '/' ) && FWMSS::ip_in( $me, $e ) ) ) {
+					$errs[] = 'Your own IP address (' . $me . ') was in the block list, so it was removed.';
+					$new['fw_block_ips'] = implode( "\n", array_diff( explode( "\n", $new['fw_block_ips'] ), array( $e ) ) );
+				}
+			}
+			if ( $new['geo_enable'] ) {
+				if ( 'cloudflare' !== $new['geo_source'] && ! FWMSS_Firewall::geo_status()['installed'] ) {
+					$r = FWMSS_Firewall::download_geo();
+					if ( true !== $r ) { $errs[] = 'Country database: ' . $r; }
+				}
+				if ( '' === $new['geo_countries'] && 'allow' === $new['geo_mode'] ) {
+					$errs[] = 'Allow-only mode needs at least one country. Country blocking stays off.';
+					$new['geo_enable'] = 0;
+				} else {
+					$cc  = FWMSS_Firewall::country( $me );
+					$lst = array_filter( explode( ',', $new['geo_countries'] ) );
+					$bad = ( 'T1' === $cc && $new['geo_tor'] ) || ( '' === $cc && $new['geo_unknown'] ) || ( '' !== $cc && 'T1' !== $cc && ( 'allow' === $new['geo_mode'] ? ! in_array( $cc, $lst, true ) : in_array( $cc, $lst, true ) ) );
+					if ( $bad && ! in_array( $me, array_filter( explode( "\n", $new['fw_allow_ips'] ) ), true ) ) {
+						$errs[] = 'Safety lock: these settings would block your own connection (' . ( '' === $cc ? 'unknown country' : $cc ) . ', IP ' . $me . '). Country blocking stays off. Change the countries, or add your IP to the allow list.';
+						$new['geo_enable'] = 0;
+					}
+				}
+			}
+		}
+
 		FWMSS::save( $new );
 		$notes = FWMSS_Htaccess::write();
 		self::purge();
@@ -196,7 +266,7 @@ class FWMSS_Admin {
 		// Email the new login address so the owner cannot lose it.
 		if ( 'login' === $tab && $new['login_url_enable'] && ( ! $old['login_url_enable'] || $old['login_slug'] !== $new['login_slug'] ) ) {
 			$url = FWMSS_Login_URL::url();
-			wp_mail( get_option( 'admin_email' ), '[' . wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ) . '] Your new login address', "Your WordPress login address has changed.\n\nNew login URL: " . $url . "\n\nwp-login.php and /wp-admin/ are now hidden from visitors who are not logged in. Please bookmark the new address.\n\nIf you ever get locked out, add this line to wp-config.php:\ndefine( 'FWMSS_DISABLE_LOGIN_URL', true );\n\nFWM Security Shield by Fix WP Malware" );
+			wp_mail( get_option( 'admin_email' ), '[' . wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ) . '] Your new login address', "Your WordPress login address has changed.\n\nNew login URL: " . $url . "\n\nwp-login.php and /wp-admin/ are now hidden from visitors who are not logged in. Please bookmark the new address.\n\nIf you ever get locked out, add this line to wp-config.php:\ndefine( 'FWMSS_DISABLE_LOGIN_URL', true );\n\nFWM Security by Fix WP Malware" );
 			$notes[] = 'Your new login URL is <a href="' . esc_url( $url ) . '"><strong>' . esc_html( $url ) . '</strong></a>. We also emailed it to ' . esc_html( get_option( 'admin_email' ) ) . '. Bookmark it now.';
 		}
 
@@ -353,10 +423,10 @@ class FWMSS_Admin {
 	public static function page() {
 		if ( ! current_user_can( 'manage_options' ) ) { return; }
 		$tab = self::current_tab();
-		echo '<div class="wrap fwmss"><div class="fwmss-head"><span class="dashicons dashicons-shield"></span><div><h1>FWM Security Shield</h1><p>Security headers, login protection and WordPress hardening. By <a href="https://fixwpmalware.com/" target="_blank" rel="noopener">Fix WP Malware</a>.</p></div></div>';
+		echo '<div class="wrap fwmss"><div class="fwmss-head"><img class="fwmss-logo" src="' . esc_url( FWMSS_URL . 'assets/logo-128.png' ) . '" width="52" height="52" alt=""><div><h1>FWM Security</h1><p>Malware scanner, firewall, login protection and WordPress hardening. By <a href="https://fixwpmalware.com/" target="_blank" rel="noopener">Fix WP Malware</a>.</p></div></div>';
 
 		$msg = isset( $_GET['fwmss_msg'] ) ? sanitize_key( wp_unslash( $_GET['fwmss_msg'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks which notice to show.
-		$map = array( 'saved' => 'Settings saved.', 'partial' => 'Some settings need your attention.', 'quick' => 'Recommended security settings applied.', 'unlocked' => 'IP address unblocked.', 'cleared' => 'Lockout log cleared.' );
+		$map = array( 'saved' => 'Settings saved.', 'partial' => 'Some settings need your attention.', 'quick' => 'Recommended security settings applied.', 'unlocked' => 'IP address unblocked.', 'cleared' => 'Log cleared.' );
 		if ( isset( $map[ $msg ] ) ) {
 			echo '<div class="notice ' . ( 'partial' === $msg ? 'notice-warning' : 'notice-success' ) . ' is-dismissible"><p>' . esc_html( $map[ $msg ] ) . '</p></div>';
 		}
@@ -452,6 +522,9 @@ class FWMSS_Admin {
 		self::toggle( 'cap_login', 'On the login form' );
 		self::toggle( 'cap_lost', 'On the lost password form' );
 		self::toggle( 'cap_register', 'On the registration form' );
+		self::toggle( 'cap_forms', 'On contact forms (Elementor Pro Forms, Contact Form 7, WPForms)' );
+		self::toggle( 'cap_comments', 'On the comment form (visitors who are not logged in)' );
+		echo '<p class="fwmss-note">The same keys work everywhere. Contact forms get the box above their submit button. Logged-in administrators still see it, so you can test it.</p>';
 		echo '</div></div></div>';
 
 		echo '<div class="fwmss-pane" id="pane-lockouts" data-pane="lockouts"><div class="fwmss-box"><h2>Login lockouts</h2><p class="fwmss-intro">Each wrong password counts. When the limit is reached, that IP address is blocked, and every new block is longer.</p>';
@@ -490,6 +563,87 @@ class FWMSS_Admin {
 		echo '<p class="fwmss-note">Lost your phone and backup codes? Add <code>define( \'FWMSS_DISABLE_2FA\', true );</code> to wp-config.php, log in, and reset it on your profile. Admins can also reset two-factor for any user on that user\'s profile page.</p>';
 		echo '</div></div></div>';
 		self::close_form();
+	}
+
+	private static function tab_firewall() {
+		$o   = FWMSS::all();
+		$me  = FWMSS_Limiter::ip();
+		$cc  = FWMSS_Firewall::country( $me );
+		$all = include FWMSS_DIR . 'includes/countries.php';
+		$sel = FWMSS_Firewall::countries();
+		$geo = FWMSS_Firewall::geo_status();
+		self::subnav( array( 'fw-country' => 'Country block', 'fw-rules' => 'Request rules', 'fw-ips' => 'IP lists', 'fw-log' => 'Blocked log' ) );
+		self::open_form( 'firewall' );
+		echo '<div class="fwmss-box"><h2>Firewall</h2><p class="fwmss-intro">Blocks attacks before WordPress loads your theme and plugins. Logged-in administrators are never blocked by the request rules.</p>';
+		self::toggle( 'fw_enable', 'Turn on the firewall' );
+		echo '<label class="fwmss-text"><span>Message for blocked visitors</span><input type="text" name="fw_message" value="' . esc_attr( (string) $o['fw_message'] ) . '"></label></div>';
+
+		echo '<div class="fwmss-pane" id="pane-fw-country" data-pane="fw-country"><div class="fwmss-box"><h2>Country blocking</h2>';
+		self::toggle( 'geo_enable', 'Block by country' );
+		echo '<div class="fwmss-sub">';
+		echo '<label class="fwmss-text"><span>Where to block</span><select name="geo_scope"><option value="login"' . selected( $o['geo_scope'], 'login', false ) . '>Login page and XML-RPC only (safest)</option><option value="site"' . selected( $o['geo_scope'], 'site', false ) . '>The whole website</option></select></label>';
+		echo '<label class="fwmss-text"><span>Mode</span><select name="geo_mode"><option value="block"' . selected( $o['geo_mode'], 'block', false ) . '>Block the selected countries</option><option value="allow"' . selected( $o['geo_mode'], 'allow', false ) . '>Allow only the selected countries</option></select></label>';
+		echo '<div class="fwmss-text"><span>Countries (' . count( $sel ) . ' selected)</span><div class="fwmss-cc"><input type="search" class="fwmss-cc-q" placeholder="Type a country..."><div class="fwmss-cc-list">';
+		foreach ( $all as $code => $name ) {
+			echo '<label data-n="' . esc_attr( strtolower( $name . ' ' . $code ) ) . '"><input type="checkbox" name="geo_countries[]" value="' . esc_attr( $code ) . '"' . checked( in_array( $code, $sel, true ), true, false ) . '> ' . esc_html( $name ) . ' <em>' . esc_html( $code ) . '</em></label>';
+		}
+		echo '</div></div></div>';
+		echo '<label class="fwmss-text"><span>How to find the country</span><select name="geo_source"><option value="auto"' . selected( $o['geo_source'], 'auto', false ) . '>Auto (Cloudflare if present, otherwise the local database)</option><option value="cloudflare"' . selected( $o['geo_source'], 'cloudflare', false ) . '>Cloudflare only</option><option value="database"' . selected( $o['geo_source'], 'database', false ) . '>Local database only</option></select></label>';
+		echo '<p class="fwmss-callout">' . ( FWMSS::via_cloudflare() ? '&#10003; Cloudflare detected. ' : 'Cloudflare not detected, the local database is used. ' ) . 'Your IP: <code>' . esc_html( $me ) . '</code> · Country: <strong>' . esc_html( '' === $cc ? 'unknown' : ( isset( $all[ $cc ] ) ? $all[ $cc ] . ' (' . $cc . ')' : $cc ) ) . '</strong></p>';
+		self::toggle( 'geo_tor', 'Block Tor network visitors', 'Works with Cloudflare only.' );
+		self::toggle( 'geo_unknown', 'Block visitors whose country is unknown' );
+		self::toggle( 'geo_bots', 'Always allow Google, Bing and other search engine bots', 'Verified by DNS, so fake bots are not let through. Used when blocking the whole website.' );
+		echo '<p class="fwmss-note">Safety lock: settings that would block your own country cannot be saved. Locked out anyway? Add <code>define( \'FWMSS_DISABLE_FIREWALL\', true );</code> to wp-config.php.</p></div></div>';
+		echo '<div class="fwmss-box"><h2>Local country database</h2><p>' . ( $geo['installed'] ? '&#10003; Installed' . ( $geo['updated'] ? ', updated ' . esc_html( wp_date( 'M j, Y', $geo['updated'] ) ) : '' ) . '. It updates itself once a month.' : 'Not installed yet. It downloads when you turn on country blocking, or click the button.' ) . '</p>';
+		echo '<p class="fwmss-note">IP Geolocation by <a href="https://db-ip.com" target="_blank" rel="noopener">DB-IP</a> (free IP to Country Lite database, CC BY 4.0).</p></div></div>';
+
+		echo '<div class="fwmss-pane" id="pane-fw-rules" data-pane="fw-rules"><div class="fwmss-box"><h2>Request rules</h2>';
+		self::toggle( 'fw_rules', 'Block attack requests', 'SQL injection, script injection, file access and code injection attempts in the URL, plus probes for .env, .git and backup files.' );
+		self::toggle( 'fw_bots', 'Block hacking tools and bad bots', 'sqlmap, WPScan, Nikto, Nuclei, masscan and other attack scanners.' );
+		echo '</div></div>';
+
+		echo '<div class="fwmss-pane" id="pane-fw-ips" data-pane="fw-ips"><div class="fwmss-box"><h2>IP lists</h2><p class="fwmss-intro">One IP address or range (like 203.0.113.0/24) per line.</p>';
+		echo '<label class="fwmss-text"><span>Always block</span><textarea name="fw_block_ips" rows="5">' . esc_textarea( (string) $o['fw_block_ips'] ) . '</textarea></label>';
+		echo '<label class="fwmss-text"><span>Always allow (skips every firewall check)</span><textarea name="fw_allow_ips" rows="5">' . esc_textarea( (string) $o['fw_allow_ips'] ) . '</textarea></label></div></div>';
+		self::close_form();
+
+		echo '<form method="post" action="" style="margin:-10px 0 18px">';
+		wp_nonce_field( 'fwmss_save', 'fwmss_nonce' );
+		echo '<input type="hidden" name="fwmss_action" value="geo_update"><button class="button">Update country database now</button></form>';
+
+		$log = get_option( FWMSS_Firewall::LOG, array() );
+		echo '<div class="fwmss-pane" id="pane-fw-log" data-pane="fw-log"><div class="fwmss-box"><h2>Blocked visitors</h2>';
+		if ( ! $log ) {
+			echo '<p>Nothing blocked yet.</p>';
+		} else {
+			$week = array_filter( (array) $log, function ( $e ) { return (int) $e['t'] > time() - WEEK_IN_SECONDS; } );
+			$cnt  = array();
+			foreach ( $week as $e ) { $k = '' !== $e['c'] ? $e['c'] : '?'; $cnt[ $k ] = isset( $cnt[ $k ] ) ? $cnt[ $k ] + 1 : 1; }
+			arsort( $cnt );
+			echo '<p><strong>' . count( $week ) . '</strong> blocked in the last 7 days from <strong>' . count( array_unique( wp_list_pluck( $week, 'ip' ) ) ) . '</strong> IP addresses.';
+			if ( $cnt ) {
+				$top = array();
+				foreach ( array_slice( $cnt, 0, 5, true ) as $k => $n ) { $top[] = esc_html( $k ) . ' ' . (int) $n; }
+				echo ' Top countries: ' . implode( ', ', $top ) . '.'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
+			}
+			echo '</p><table class="widefat striped"><thead><tr><th>Time</th><th>IP address</th><th>Country</th><th>Reason</th><th>Page</th></tr></thead><tbody>';
+			foreach ( array_slice( (array) $log, 0, 100 ) as $e ) {
+				echo '<tr><td>' . esc_html( wp_date( 'Y-m-d H:i', (int) $e['t'] ) ) . '</td><td><code>' . esc_html( $e['ip'] ) . '</code></td><td>' . esc_html( '' !== $e['c'] ? $e['c'] : '-' ) . '</td><td>' . esc_html( $e['r'] ) . '</td><td><code>' . esc_html( $e['u'] ) . '</code></td></tr>';
+			}
+			echo '</tbody></table><form method="post" action="" style="margin-top:12px">';
+			wp_nonce_field( 'fwmss_save', 'fwmss_nonce' );
+			echo '<input type="hidden" name="fwmss_action" value="fwlog_clear"><button class="button">Clear log</button></form>';
+		}
+		echo '</div></div>';
+	}
+
+	private static function tab_scan() {
+		echo '<div class="fwmss-box fwmss-scan" id="fwmss-scan">';
+		echo '<div class="fwmss-scan-top"><div class="fwmss-ring2" id="fwmss-ring"><svg viewBox="0 0 200 200"><defs><linearGradient id="fwmssg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#00a3a3"/><stop offset="1" stop-color="#2271b1"/></linearGradient></defs><circle class="bg" cx="100" cy="100" r="86"/><circle class="fg" id="fwmss-arc" cx="100" cy="100" r="86"/></svg><div class="fwmss-ring2-c"><b id="fwmss-pct">0%</b><span id="fwmss-sub">Ready</span></div><i class="d1"></i><i class="d2"></i><i class="d3"></i></div>';
+		echo '<div class="fwmss-scan-side"><h2>Malware scan</h2><p class="fwmss-intro">Checks WordPress core and wordpress.org plugins against their official copies, scans themes, premium plugins and uploads for malware code, and checks every database table. It only reports. Nothing is changed or deleted.</p>';
+		echo '<p><button type="button" class="button button-primary button-hero" id="fwmss-scan-go">Start scan</button></p><p class="fwmss-note" id="fwmss-now"></p></div></div>';
+		echo '<div class="fwmss-steps"><div data-s="core"><span></span><b>Core files</b><em>Official checksums</em></div><div data-s="plugins"><span></span><b>Plugins &amp; themes</b><em>Checksums and patterns</em></div><div data-s="uploads"><span></span><b>Uploads</b><em>Hidden PHP files</em></div><div data-s="db"><span></span><b>Database</b><em>All tables</em></div></div>';
+		echo '<div id="fwmss-report"></div></div>';
 	}
 
 	private static function tab_ssl() {

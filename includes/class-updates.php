@@ -224,7 +224,7 @@ class FWMSS_Updates {
 	 */
 	public static function row_note( $meta, $file ) {
 		if ( self::plugin_blocked( $file ) && current_user_can( 'manage_options' ) ) {
-			$meta[] = '<span style="color:#b32d2e">' . esc_html__( 'Updates blocked by FWM Security Shield', 'fwm-security-shield' ) . '</span>';
+			$meta[] = '<span style="color:#b32d2e">' . esc_html__( 'Updates blocked by FWM Security', 'fwm-security-shield' ) . '</span>';
 		}
 		return $meta;
 	}

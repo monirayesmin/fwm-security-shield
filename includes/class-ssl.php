@@ -93,7 +93,7 @@ class FWMSS_SSL {
 		$host = wp_parse_url( home_url(), PHP_URL_HOST );
 		$port = wp_parse_url( home_url(), PHP_URL_PORT );
 		// phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- same host as the site address.
-		wp_redirect( 'https://' . $host . ( $port ? ':' . $port : '' ) . ( '' === $uri ? '/' : $uri ), 301, 'FWM Security Shield' );
+		wp_redirect( 'https://' . $host . ( $port ? ':' . $port : '' ) . ( '' === $uri ? '/' : $uri ), 301, 'FWM Security' );
 		exit;
 	}
 

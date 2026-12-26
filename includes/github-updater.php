@@ -116,7 +116,7 @@ class FWMSS_GitHub_Updater {
 			'url'          => $rel['url'],
 			'package'      => $rel['package'],
 			'requires_php' => '7.4',
-			'icons'        => array(),
+			'icons'        => array( '1x' => FWMSS_URL . 'assets/logo-128.png', '2x' => FWMSS_URL . 'assets/logo-256.png' ),
 		);
 	}
 
@@ -137,11 +137,11 @@ class FWMSS_GitHub_Updater {
 			return $result;
 		}
 		return (object) array(
-			'name'          => 'FWM Security Shield',
+			'name'          => 'FWM Security – Malware Scanner, Login Protection & 2FA',
 			'slug'          => 'fwm-security-shield',
 			'version'       => $rel['version'],
 			'author'        => '<a href="https://fixwpmalware.com/">Fix WP Malware</a>',
-			'homepage'      => 'https://fixwpmalware.com/',
+			'homepage'      => 'https://fixwpmalware.com/free-wordpress-security-plugin/',
 			'download_link' => $rel['package'],
 			'last_updated'  => $rel['date'],
 			'requires_php'  => '7.4',

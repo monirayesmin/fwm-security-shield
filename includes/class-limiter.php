@@ -258,7 +258,7 @@ class FWMSS_Limiter {
 			wp_mail(
 				get_option( 'admin_email' ),
 				sprintf( '[%s] Login blocked for %s', $site, self::wait_text( $minutes * 60 ) ),
-				sprintf( "FWM Security Shield blocked an IP address after repeated failed logins.\n\nIP: %s\nUsername tried: %s\nBlocked until: %s\nSite: %s\n", $ip, $username, wp_date( 'Y-m-d H:i', $until ), home_url() )
+				sprintf( "FWM Security blocked an IP address after repeated failed logins.\n\nIP: %s\nUsername tried: %s\nBlocked until: %s\nSite: %s\n", $ip, $username, wp_date( 'Y-m-d H:i', $until ), home_url() )
 			);
 		}
 	}

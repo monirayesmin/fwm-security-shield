@@ -544,7 +544,7 @@ class FWMSS_2FA {
 		if ( ! FWMSS::opt( 'tfa_enable' ) ) {
 			echo '<p class="description">' . esc_html__( 'Two-factor login is turned off for this site.', 'fwm-security-shield' );
 			if ( current_user_can( 'manage_options' ) ) {
-				echo ' <a href="' . esc_url( admin_url( 'admin.php?page=fwm-security-shield&tab=login#twofa' ) ) . '">' . esc_html__( 'Turn it on in Security Shield.', 'fwm-security-shield' ) . '</a>';
+				echo ' <a href="' . esc_url( admin_url( 'admin.php?page=fwm-security-shield&tab=login#twofa' ) ) . '">' . esc_html__( 'Turn it on in FWM Security.', 'fwm-security-shield' ) . '</a>';
 			}
 			echo '</p></td></tr></table>';
 			return;
