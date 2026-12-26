@@ -270,6 +270,7 @@ class FWMSS_Scanner {
 				}
 				if ( $isphp ) {
 					$hit = self::match_file( $abs, $ext, $sigs );
+					if ( ! $hit && self::is_guard_file( $abs, $base ) ) { continue; }
 					self::add( $job, $hit ? 'critical' : 'suspicious', $rel, $hit ? 'Extra PHP file in a wordpress.org plugin with malware code: ' . $hit[1] : 'Extra PHP file that is not part of this wordpress.org plugin.', $hit ? $hit[2] : '', 'plugin' );
 				}
 				continue;
@@ -278,6 +279,7 @@ class FWMSS_Scanner {
 			// 3. Uploads: PHP should never be here.
 			if ( 0 === strpos( $rel, 'wp-content/uploads/' ) && $isphp ) {
 				$hit = self::match_file( $abs, $ext, $sigs );
+				if ( ! $hit && self::is_guard_file( $abs, $base ) ) { continue; }
 				self::add( $job, $hit ? 'critical' : 'suspicious', $rel, $hit ? 'PHP file in the uploads folder with malware code: ' . $hit[1] : 'PHP file inside the uploads folder. Uploads should only hold media.', $hit ? $hit[2] : '', 'uploads' );
 				continue;
 			}
@@ -307,7 +309,15 @@ class FWMSS_Scanner {
 		return $job;
 	}
 
-	/** Returns array( severity, name, snippet ) for the strongest match, or null. */
+	/** Empty index.php files that plugins drop in folders to stop directory listing ("Silence is golden"). */
+	private static function is_guard_file( $abs, $base ) {
+		if ( 'index.php' !== $base || filesize( $abs ) > 300 ) { return false; }
+		$c = preg_replace( '#/\*.*?\*/|//[^\n]*|\#[^\n]*#s', '', (string) file_get_contents( $abs ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$c = trim( preg_replace( '/\s+/', '', str_replace( array( '<?php', '?>' ), '', $c ) ) );
+		return '' === $c || preg_match( '/^(echo|print)?[\'"][^\'"$<>]{0,60}[\'"];?$/', $c ) || preg_match( '/^(exit|die)(\(\))?;?$/', $c );
+	}
+
+		/** Returns array( severity, name, snippet ) for the strongest match, or null. */
 	private static function match_file( $abs, $type, $sigs ) {
 		if ( filesize( $abs ) > 3 * MB_IN_BYTES ) { return null; }
 		$c = (string) file_get_contents( $abs ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents

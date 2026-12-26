@@ -423,7 +423,7 @@ class FWMSS_Admin {
 	public static function page() {
 		if ( ! current_user_can( 'manage_options' ) ) { return; }
 		$tab = self::current_tab();
-		echo '<div class="wrap fwmss"><div class="fwmss-head"><img class="fwmss-logo" src="' . esc_url( FWMSS_URL . 'assets/logo-128.png' ) . '" width="52" height="52" alt=""><div><h1>FWM Security</h1><p>Malware scanner, firewall, login protection and WordPress hardening. By <a href="https://fixwpmalware.com/" target="_blank" rel="noopener">Fix WP Malware</a>.</p></div></div>';
+		echo '<div class="wrap fwmss"><div class="fwmss-head"><img class="fwmss-logo" src="' . esc_url( FWMSS_URL . 'assets/logo-badge.png' ) . '" width="52" height="52" alt=""><div><h1>FWM Security</h1><p>Malware scanner, firewall, login protection and WordPress hardening. By <a href="https://fixwpmalware.com/" target="_blank" rel="noopener">Fix WP Malware</a>.</p></div></div>';
 
 		$msg = isset( $_GET['fwmss_msg'] ) ? sanitize_key( wp_unslash( $_GET['fwmss_msg'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks which notice to show.
 		$map = array( 'saved' => 'Settings saved.', 'partial' => 'Some settings need your attention.', 'quick' => 'Recommended security settings applied.', 'unlocked' => 'IP address unblocked.', 'cleared' => 'Log cleared.' );
