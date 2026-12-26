@@ -126,7 +126,9 @@ class FWMSS_Scanner {
 		self::guard();
 		@set_time_limit( 120 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		$dir  = self::dir();
-		$list = $dir . 'files.txt';
+		foreach ( (array) glob( $dir . '*.{txt,json}', GLOB_BRACE ) as $old ) { wp_delete_file( $old ); }
+		$key  = wp_generate_password( 24, false );
+		$list = $dir . 'files-' . $key . '.txt';
 		$fh   = fopen( $list, 'wb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
 		$n    = 0;
 		$skip = array( 'wp-content/cache', 'wp-content/litespeed', 'wp-content/upgrade', 'wp-content/ai1wm-backups', 'wp-content/updraft', 'wp-content/backups-dup-lite', 'wp-content/uploads/fwmss-scan', 'wp-content/uploads/fwmss-geo', 'node_modules', '.git' );
@@ -151,12 +153,13 @@ class FWMSS_Scanner {
 
 		$core = self::core_sums();
 		$plug = self::plugin_sums();
-		file_put_contents( $dir . 'sums.json', wp_json_encode( array( 'core' => $core, 'plugins' => $plug['sums'] ) ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		file_put_contents( $dir . 'sums-' . $key . '.json', wp_json_encode( array( 'core' => $core, 'plugins' => $plug['sums'] ) ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
 
 		global $wpdb;
 		$tables = $wpdb->get_col( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $wpdb->prefix ) . '%' ) );
 		$job = array(
 			'started'  => time(),
+			'key'      => $key,
 			'phase'    => 'files',
 			'total'    => $n,
 			'pos'      => 0,
@@ -221,11 +224,12 @@ class FWMSS_Scanner {
 
 	private static function step_files( $job, $t0 ) {
 		$dir  = self::dir();
-		$sums = json_decode( (string) file_get_contents( $dir . 'sums.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$key  = preg_replace( '/[^A-Za-z0-9]/', '', (string) $job['key'] );
+		$sums = json_decode( (string) file_get_contents( $dir . 'sums-' . $key . '.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 		$core = isset( $sums['core'] ) ? $sums['core'] : array();
 		$plug = isset( $sums['plugins'] ) ? $sums['plugins'] : array();
 		$sigs = self::signatures();
-		$fh   = fopen( $dir . 'files.txt', 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		$fh   = fopen( $dir . 'files-' . $key . '.txt', 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
 		fseek( $fh, $job['offset'] );
 		$official = array_flip( $job['official'] );
 		while ( microtime( true ) - $t0 < 8 && false !== ( $line = fgets( $fh ) ) ) {
@@ -329,12 +333,13 @@ class FWMSS_Scanner {
 		while ( microtime( true ) - $t0 < 8 && $job['tpos'] < count( $job['tables'] ) ) {
 			$table = $job['tables'][ $job['tpos'] ];
 			$job['now'] = 'Database table ' . $table;
+			if ( ! preg_match( '/^[A-Za-z0-9_$\-]+$/', $table ) ) { $job['tpos']++; continue; }
 			$cols  = $wpdb->get_results( 'DESCRIBE `' . esc_sql( $table ) . '`', ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- table name comes from SHOW TABLES.
 			$pk    = '';
 			$text  = array();
 			foreach ( (array) $cols as $c ) {
-				if ( 'PRI' === $c['Key'] && '' === $pk ) { $pk = $c['Field']; }
-				if ( preg_match( '/(text|char|blob)/i', $c['Type'] ) ) { $text[] = $c['Field']; }
+				if ( 'PRI' === $c['Key'] && '' === $pk && preg_match( '/^[A-Za-z0-9_$\-]+$/', $c['Field'] ) ) { $pk = $c['Field']; }
+				if ( preg_match( '/(text|char|blob)/i', $c['Type'] ) && preg_match( '/^[A-Za-z0-9_$\-]+$/', $c['Field'] ) ) { $text[] = $c['Field']; }
 			}
 			foreach ( $text as $col ) {
 				$where = implode( ' OR ', array_fill( 0, count( $like ), '`' . esc_sql( $col ) . '` LIKE %s' ) );
@@ -398,8 +403,9 @@ class FWMSS_Scanner {
 		);
 		update_option( self::REPORT, $report, false );
 		$d = self::dir();
-		wp_delete_file( $d . 'files.txt' );
-		wp_delete_file( $d . 'sums.json' );
+		$key = preg_replace( '/[^A-Za-z0-9]/', '', (string) $job['key'] );
+		wp_delete_file( $d . 'files-' . $key . '.txt' );
+		wp_delete_file( $d . 'sums-' . $key . '.json' );
 		return $report;
 	}
 

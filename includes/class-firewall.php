@@ -46,7 +46,7 @@ class FWMSS_Firewall {
 
 	private static function ip_listed( $ip, $key ) {
 		foreach ( self::lists( $key ) as $entry ) {
-			if ( $entry === $ip || ( false !== strpos( $entry, '/' ) && FWMSS::ip_in( $ip, $entry ) ) ) { return true; }
+			if ( $entry === $ip || FWMSS::ip_in( $ip, $entry ) ) { return true; }
 		}
 		return false;
 	}
@@ -113,10 +113,10 @@ class FWMSS_Firewall {
 		$q    = strtolower( rawurldecode( rawurldecode( $qs ) ) );
 
 		if ( preg_match( '#/\.(env|git|svn|htpasswd|DS_Store)(/|$)#i', $path ) ) { return 'Hidden file probe'; }
-		if ( preg_match( '#\.(sql|bak|old|swp)(\.gz|\.zip)?$#', $path ) && ! file_exists( ABSPATH . ltrim( $path, '/' ) ) ) { return 'Backup file probe'; }
+		if ( preg_match( '#\.(sql|bak|old|swp)(\.gz|\.zip)?$#', $path ) ) { return 'Backup file probe'; }
 		if ( '' === $q ) { return ''; }
 		$rules = array(
-			'SQL injection'     => '#(union(\s|/\*.*?\*/)+(all(\s|/\*.*?\*/)+)?select|information_schema|benchmark\s*\(|sleep\s*\(\s*\d|concat\s*\(.*0x[0-9a-f]+|\bor\s+1\s*=\s*1\b)#',
+			'SQL injection'     => '#(union(\s|/\*[^*]*\*/)+(all(\s|/\*[^*]*\*/)+)?select|information_schema|benchmark\s*\(|sleep\s*\(\s*\d|concat\s*\([^)]{0,200}0x[0-9a-f]+|\bor\s+1\s*=\s*1\b)#',
 			'Script injection'  => '#(<\s*script|javascript\s*:|\bon(error|load|mouseover)\s*=|<\s*iframe|document\.cookie)#',
 			'File access'       => '#(\.\./\.\./|/etc/passwd|wp-config\.php|php://|data://text|expect://|\x00)#',
 			'Code injection'    => '#(base64_decode\s*\(|\b(eval|assert|system|passthru|shell_exec)\s*\(\s*[\'"$])#',
@@ -145,7 +145,14 @@ class FWMSS_Firewall {
 		$ok   = false;
 		$host = gethostbyaddr( $ip );
 		if ( $host && $host !== $ip && preg_match( '#\.(googlebot\.com|google\.com|search\.msn\.com|yandex\.(ru|net|com)|applebot\.apple\.com|duckduckgo\.com)$#', $host ) ) {
-			$ok = in_array( $ip, (array) gethostbynamel( $host ), true ) || false !== strpos( $ip, ':' );
+			if ( false !== strpos( $ip, ':' ) ) {
+				$want = @inet_pton( $ip ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				foreach ( (array) @dns_get_record( $host, DNS_AAAA ) as $rec ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+					if ( ! empty( $rec['ipv6'] ) && @inet_pton( $rec['ipv6'] ) === $want ) { $ok = true; break; } // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				}
+			} else {
+				$ok = in_array( $ip, (array) gethostbynamel( $host ), true );
+			}
 		}
 		set_transient( $key, $ok ? 'y' : 'n', DAY_IN_SECONDS );
 		return $ok;
@@ -169,7 +176,7 @@ class FWMSS_Firewall {
 	private static function log( $ip, $why, $cc ) {
 		$log = get_option( self::LOG, array() );
 		if ( ! is_array( $log ) ) { $log = array(); }
-		if ( $log && $log[0]['ip'] === $ip && $log[0]['r'] === $why && time() - (int) $log[0]['t'] < 60 ) { return; }
+		if ( $log && ( (int) $log[0]['t'] >= time() || ( $log[0]['ip'] === $ip && $log[0]['r'] === $why && time() - (int) $log[0]['t'] < 60 ) ) ) { return; }
 		if ( '' === $cc && FWMSS::opt( 'geo_enable' ) ) { $cc = self::country( $ip ); }
 		$uri = isset( $_SERVER['REQUEST_URI'] ) ? substr( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ), 0, 120 ) : '';
 		array_unshift( $log, array( 't' => time(), 'ip' => $ip, 'c' => $cc, 'r' => $why, 'u' => $uri ) );

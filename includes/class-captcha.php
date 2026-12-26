@@ -84,6 +84,7 @@ class FWMSS_Captcha {
 		if ( ! is_object( $widget ) || ! method_exists( $widget, 'get_name' ) || 'form' !== $widget->get_name() ) { return $content; }
 		$box = self::front_html();
 		$n   = preg_replace( '/(<div[^>]*elementor-field-type-submit)/', $box . '$1', $content, 1, $count );
+		if ( ! $count ) { $n = preg_replace( '#(</form>)#i', $box . '$1', $content, 1, $count ); }
 		return $count ? $n : $content;
 	}
 
