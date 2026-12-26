@@ -12,7 +12,7 @@ rm -rf "$OUT" && mkdir -p "$OUT/client" "$OUT/wporg"
 copy() {
   mkdir -p "$1/fwm-security-shield"
   tar -C "$ROOT" -cf - \
-    --exclude "./.git" --exclude "./.github" --exclude "./.wordpress-org" --exclude "./bin" \
+    --exclude "./.git" --exclude "./.github" --exclude "./.wordpress-org" --exclude "./bin" --exclude "./geo" --exclude "./signatures" \
     --exclude "./dist" --exclude "./README.md" --exclude "./.gitignore" --exclude "./.gitattributes" . \
     | tar -C "$1/fwm-security-shield" -xf -
 }
