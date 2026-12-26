@@ -1,9 +1,9 @@
 <?php
 /**
- * Plugin Name:       FWM Security Shield
- * Plugin URI:        https://fixwpmalware.com/
- * Description:       Security headers, custom login URL, Google reCAPTCHA, smart login lockouts, two-factor login, one-click SSL fix, update control and WordPress hardening. Built by Fix WP Malware.
- * Version:           1.3.3
+ * Plugin Name:       FWM Security – Malware Scanner, Login Protection & 2FA
+ * Plugin URI:        https://fixwpmalware.com/free-wordpress-security-plugin/
+ * Description:       Free WordPress security plugin: malware scanner, firewall with country blocking, login protection, two-factor login, reCAPTCHA, security headers, SSL fix and update control. Built by Fix WP Malware.
+ * Version:           1.4.0
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            Fix WP Malware
@@ -15,7 +15,7 @@
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
-define( 'FWMSS_VER', '1.3.3' );
+define( 'FWMSS_VER', '1.4.0' );
 define( 'FWMSS_FILE', __FILE__ );
 define( 'FWMSS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FWMSS_URL', plugin_dir_url( __FILE__ ) );
@@ -53,6 +53,24 @@ final class FWMSS {
 			'cap_login'        => 1,
 			'cap_lost'         => 1,
 			'cap_register'     => 1,
+			'cap_forms'        => 0,
+			'cap_comments'     => 0,
+
+			// Firewall.
+			'fw_enable'        => 1,
+			'fw_rules'         => 1,
+			'fw_bots'          => 1,
+			'fw_block_ips'     => '',
+			'fw_allow_ips'     => '',
+			'fw_message'       => 'Access from your location is not allowed.',
+			'geo_enable'       => 0,
+			'geo_scope'        => 'login', // login | site.
+			'geo_mode'         => 'block', // block | allow.
+			'geo_countries'    => '',
+			'geo_source'       => 'auto', // auto | cloudflare | database.
+			'geo_tor'          => 0,
+			'geo_unknown'      => 0,
+			'geo_bots'         => 1,
 
 			// Login limiter.
 			'lim_enable'       => 1,
@@ -202,6 +220,8 @@ require_once FWMSS_DIR . 'includes/class-limiter.php';
 require_once FWMSS_DIR . 'includes/class-2fa.php';
 require_once FWMSS_DIR . 'includes/class-ssl.php';
 require_once FWMSS_DIR . 'includes/class-updates.php';
+require_once FWMSS_DIR . 'includes/class-firewall.php';
+require_once FWMSS_DIR . 'includes/class-scanner.php';
 if ( file_exists( FWMSS_DIR . 'includes/updates-all.php' ) ) {
 	require_once FWMSS_DIR . 'includes/updates-all.php'; // Client build only.
 }
@@ -220,6 +240,10 @@ FWMSS_Login_URL::init();
 FWMSS_Captcha::init();
 FWMSS_Limiter::init();
 FWMSS_2FA::init();
+FWMSS_Firewall::init();
+if ( is_admin() ) {
+	FWMSS_Scanner::init();
+}
 if ( is_admin() ) {
 	FWMSS_Admin::init();
 }
@@ -233,4 +257,5 @@ register_activation_hook( __FILE__, function () {
 
 register_deactivation_hook( __FILE__, function () {
 	FWMSS_Htaccess::remove();
+	FWMSS_Firewall::deactivate();
 } );

@@ -8,3 +8,17 @@ delete_option( 'fwmss_updates' );
 foreach ( array( '_fwmss_2fa_secret', '_fwmss_2fa_pending', '_fwmss_2fa_backup', '_fwmss_2fa_last', '_fwmss_2fa_fails' ) as $fwmss_key ) {
 	delete_metadata( 'user', 0, $fwmss_key, '', true );
 }
+foreach ( array( 'fwmss_fw_log', 'fwmss_geo_updated', 'fwmss_scan_report', 'fwmss_scan_job' ) as $fwmss_opt ) {
+	delete_option( $fwmss_opt );
+}
+wp_clear_scheduled_hook( 'fwmss_geo_update' );
+$fwmss_up = wp_upload_dir( null, false );
+foreach ( array( 'fwmss-geo', 'fwmss-scan' ) as $fwmss_dir ) {
+	$fwmss_path = trailingslashit( $fwmss_up['basedir'] ) . $fwmss_dir;
+	if ( is_dir( $fwmss_path ) ) {
+		foreach ( (array) glob( $fwmss_path . '/{,.}[!.,!..]*', GLOB_BRACE ) as $fwmss_file ) {
+			if ( is_file( $fwmss_file ) ) { wp_delete_file( $fwmss_file ); }
+		}
+		@rmdir( $fwmss_path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
+	}
+}

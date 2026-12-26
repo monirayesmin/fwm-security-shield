@@ -1,10 +1,10 @@
-=== FWM Security Shield ===
+=== FWM Security – Malware Scanner, Login Protection & 2FA ===
 Contributors: fixwpmalware
 Tags: security, two-factor, ssl, login, recaptcha
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.3.3
+Stable tag: 1.4.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -12,7 +12,19 @@ Security headers, two-factor login, custom login URL, reCAPTCHA, login lockouts,
 
 == Description ==
 
-FWM Security Shield brings the fixes we apply by hand on hacked and unsafe WordPress sites into one simple settings screen. Every option can be switched on or off on its own.
+FWM Security is a free WordPress security plugin that brings the fixes we apply by hand on hacked and unsafe WordPress sites into one simple settings screen. Every option can be switched on or off on its own.
+
+= Malware scanner =
+* Compares WordPress core and wordpress.org plugins with their official checksums.
+* Scans themes, premium plugins, uploads and .htaccess files for malware code, web shells and backdoors.
+* Checks every database table for injected scripts, spam and new administrator accounts.
+* Report only: it never changes or deletes anything. Download the report as a text file.
+
+= Firewall =
+* Country blocking on the login page or the whole site, using Cloudflare or the free DB-IP IP to Country Lite database (CC BY 4.0, https://db-ip.com).
+* Blocks SQL injection, script injection, file access and code injection attempts, plus .env, .git and backup file probes.
+* Blocks hacking tools such as sqlmap, WPScan and Nikto.
+* IP block and allow lists, a blocked visitor log and a safety lock that stops you from blocking yourself.
 
 = Security headers =
 * HSTS, Content-Security-Policy, X-Frame-Options, X-Content-Type-Options, Referrer-Policy and Permissions-Policy.
@@ -21,7 +33,7 @@ FWM Security Shield brings the fixes we apply by hand on hacked and unsafe WordP
 
 = Login protection =
 * Custom login URL: hides wp-login.php and /wp-admin/ from visitors who are not logged in.
-* Google reCAPTCHA v2 on the login, lost password and registration forms (optional, uses your own keys).
+* Google reCAPTCHA v2 on the login, lost password and registration forms, contact forms (Elementor Pro, Contact Form 7, WPForms) and comments (optional, uses your own keys).
 * Login lockouts that get longer: by default 3 wrong logins = 5 minutes, 3 more = 15 minutes, 3 more = 60 minutes.
 * The login page shows how many wrong attempts are left and how long a block lasts.
 * Lockout log, manual unlock, IP whitelist and optional email alerts.
@@ -107,6 +119,12 @@ QR codes are drawn in the browser with qrcode-generator by Kazuhiko Arase (MIT l
 7. Two-factor login setup with a QR code.
 
 == Changelog ==
+
+= 1.4.0 =
+* New name: FWM Security – Malware Scanner, Login Protection & 2FA, with the Fix WP Malware logo.
+* New: Malware Scan tab. Checks WordPress core and wordpress.org plugins against their official checksums, scans themes, other plugins and uploads for malware code, and checks every database table. Report only, nothing is changed.
+* New: Firewall tab with country blocking (Cloudflare or the free DB-IP database), attack request rules, bad bot blocking, IP block and allow lists and a blocked log.
+* New: reCAPTCHA on contact forms (Elementor Pro Forms, Contact Form 7, WPForms) and the comment form.
 
 = 1.3.3 =
 * Dashboard > Updates and its "Check again" button now show a new release right away.
