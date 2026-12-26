@@ -4,7 +4,7 @@ Tags: security, two-factor, ssl, login, recaptcha
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.4.3
+Stable tag: 1.4.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -119,6 +119,11 @@ QR codes are drawn in the browser with qrcode-generator by Kazuhiko Arase (MIT l
 7. Two-factor login setup with a QR code.
 
 == Changelog ==
+
+= 1.4.4 =
+* Malware scan: guard index.php files that hold only plain text (like All-in-One WP Migration's "Kangaroos cannot jump here") are no longer reported.
+* New logo style: the shield inside a green ring in the settings header, and a white menu icon that refreshes in every browser.
+* "By Fix WP Malware", "Visit plugin site" and "View details" now open the plugin page on fixwpmalware.com.
 
 = 1.4.3 =
 * Malware scan: empty index.php files that plugins add to stop folder listing ("Silence is golden") are no longer reported. They are still reported if they contain any code.
