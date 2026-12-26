@@ -16,10 +16,13 @@ class FWMSS_Scanner {
 	const REPORT  = 'fwmss_scan_report';
 	const SIG_URL = 'https://raw.githubusercontent.com/monirayesmin/fwm-security-shield/main/signatures/signatures.json';
 	const MAX_FINDINGS = 400;
+	const IGNORE  = 'fwmss_scan_ignored';
+	const CHUNK   = 5000;
 
 	public static function init() {
 		add_action( 'wp_ajax_fwmss_scan_start', array( __CLASS__, 'ajax_start' ) );
 		add_action( 'wp_ajax_fwmss_scan_step', array( __CLASS__, 'ajax_step' ) );
+		add_action( 'wp_ajax_fwmss_scan_ignore', array( __CLASS__, 'ajax_ignore' ) );
 		add_action( 'admin_post_fwmss_scan_report', array( __CLASS__, 'download' ) );
 	}
 
@@ -166,6 +169,8 @@ class FWMSS_Scanner {
 			'offset'   => 0,
 			'tables'   => $tables,
 			'tpos'     => 0,
+			'meta'     => array(),
+			'skipped'  => array(),
 			'rows'     => 0,
 			'core_ok'  => ! empty( $core ),
 			'core_n'   => 0,
@@ -209,9 +214,69 @@ class FWMSS_Scanner {
 		) );
 	}
 
-	private static function add( &$job, $sev, $where, $what, $snip = '', $layer = '' ) {
+	private static function add( &$job, $sev, $where, $what, $snip = '', $layer = '', $hash = null ) {
 		if ( count( $job['findings'] ) >= self::MAX_FINDINGS ) { return; }
-		$job['findings'][] = array( 's' => $sev, 'w' => $where, 'm' => $what, 'x' => mb_substr( (string) $snip, 0, 160 ), 'l' => $layer );
+		if ( null === $hash ) {
+			$abs  = ABSPATH . $where;
+			$hash = ( 'database' !== $layer && is_file( $abs ) ) ? (string) md5_file( $abs ) : md5( (string) $snip );
+		}
+		$job['findings'][] = array( 's' => $sev, 'w' => $where, 'm' => $what, 'x' => mb_substr( (string) $snip, 0, 160 ), 'l' => $layer, 'k' => md5( $where . '|' . $what ), 'h' => $hash );
+	}
+
+	/* ---------------------------------------------------------- ignore */
+
+	/** Splits findings into active and ignored. "Until it changes" ignores fall back to active when the content hash differs. */
+	public static function apply_ignores( $report ) {
+		if ( ! is_array( $report ) || empty( $report['findings'] ) && empty( $report['ignored'] ) ) { return $report; }
+		$all  = array_merge( isset( $report['findings'] ) ? (array) $report['findings'] : array(), isset( $report['ignored'] ) ? (array) $report['ignored'] : array() );
+		$ign  = (array) get_option( self::IGNORE, array() );
+		$act  = array();
+		$skip = array();
+		foreach ( $all as $f ) {
+			$k = isset( $f['k'] ) ? $f['k'] : md5( $f['w'] . '|' . $f['m'] );
+			$f['k'] = $k;
+			unset( $f['ig'] );
+			if ( isset( $ign[ $k ] ) && ( 'always' === $ign[ $k ]['mode'] || ( isset( $f['h'] ) && $ign[ $k ]['h'] === $f['h'] ) ) ) {
+				$f['ig'] = array( 'mode' => $ign[ $k ]['mode'], 'by' => $ign[ $k ]['by'], 't' => (int) $ign[ $k ]['t'] );
+				$skip[]  = $f;
+			} else {
+				$act[] = $f;
+			}
+		}
+		$crit = 0;
+		foreach ( $act as $f ) { if ( 'critical' === $f['s'] ) { $crit++; } }
+		$report['findings'] = $act;
+		$report['ignored']  = $skip;
+		$report['total']    = count( $act );
+		$report['critical'] = $crit;
+		return $report;
+	}
+
+	public static function ajax_ignore() {
+		self::guard();
+		$k    = isset( $_POST['k'] ) ? preg_replace( '/[^a-f0-9]/', '', (string) wp_unslash( $_POST['k'] ) ) : '';
+		$mode = isset( $_POST['mode'] ) ? sanitize_key( wp_unslash( $_POST['mode'] ) ) : '';
+		$r    = get_option( self::REPORT );
+		if ( 32 !== strlen( $k ) || ! is_array( $r ) || ! in_array( $mode, array( 'change', 'always', 'restore' ), true ) ) {
+			wp_send_json_error( array( 'message' => 'Bad request.' ), 400 );
+		}
+		$ign = (array) get_option( self::IGNORE, array() );
+		if ( 'restore' === $mode ) {
+			unset( $ign[ $k ] );
+		} else {
+			$hash = '';
+			foreach ( array_merge( (array) $r['findings'], isset( $r['ignored'] ) ? (array) $r['ignored'] : array() ) as $f ) {
+				if ( isset( $f['k'] ) && $f['k'] === $k ) { $hash = isset( $f['h'] ) ? (string) $f['h'] : ''; break; }
+			}
+			if ( '' === $hash ) { wp_send_json_error( array( 'message' => 'This result is not in the last report.' ), 404 ); }
+			$u = wp_get_current_user();
+			$ign[ $k ] = array( 'mode' => $mode, 'h' => $hash, 'by' => $u->display_name ? $u->display_name : $u->user_login, 't' => time() );
+		}
+		if ( count( $ign ) > 1000 ) { $ign = array_slice( $ign, -1000, null, true ); }
+		update_option( self::IGNORE, $ign, false );
+		$r = self::apply_ignores( $r );
+		update_option( self::REPORT, $r, false );
+		wp_send_json_success( array( 'report' => $r ) );
 	}
 
 	private static function snippet( $content, $re ) {
@@ -344,36 +409,81 @@ class FWMSS_Scanner {
 		$spam   = '#\b(viagra|cialis|levitra|kamagra|casino online|online casino|payday loans?|replica watches|porn|xxx videos)\b#i';
 		$like   = array( '%<script%', '%eval(%', '%base64_decode%', '%fromCharCode%', '%viagra%', '%cialis%', '%casino%', '%payday%' );
 
+		// Never let one query run for minutes: MySQL 5.7+ and MariaDB limits, ignored where unsupported.
+		$wpdb->suppress_errors( true );
+		$wpdb->query( 'SET SESSION max_execution_time = 15000' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->query( 'SET SESSION max_statement_time = 15' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+
 		while ( microtime( true ) - $t0 < 8 && $job['tpos'] < count( $job['tables'] ) ) {
 			$table = $job['tables'][ $job['tpos'] ];
 			$job['now'] = 'Database table ' . $table;
-			if ( ! preg_match( '/^[A-Za-z0-9_$\-]+$/', $table ) ) { $job['tpos']++; continue; }
-			$cols  = $wpdb->get_results( 'DESCRIBE `' . esc_sql( $table ) . '`', ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- table name comes from SHOW TABLES.
-			$pk    = '';
-			$text  = array();
-			foreach ( (array) $cols as $c ) {
-				if ( 'PRI' === $c['Key'] && '' === $pk && preg_match( '/^[A-Za-z0-9_$\-]+$/', $c['Field'] ) ) { $pk = $c['Field']; }
-				if ( preg_match( '/(text|char|blob)/i', $c['Type'] ) && preg_match( '/^[A-Za-z0-9_$\-]+$/', $c['Field'] ) ) { $text[] = $c['Field']; }
+			if ( ! preg_match( '/^[A-Za-z0-9_$\-]+$/', $table ) ) { self::next_table( $job ); continue; }
+			if ( self::is_log_table( $table ) ) {
+				$job['skipped'][ $table ] = $table . ' (log or cache table, no content)';
+				self::next_table( $job );
+				continue;
 			}
-			foreach ( $text as $col ) {
-				$where = implode( ' OR ', array_fill( 0, count( $like ), '`' . esc_sql( $col ) . '` LIKE %s' ) );
-				$sql   = 'SELECT ' . ( $pk ? '`' . esc_sql( $pk ) . '` AS id, ' : '' ) . '`' . esc_sql( $col ) . '` AS v' . ( $table === $wpdb->options ? ', option_name' : '' ) . ( $table === $wpdb->posts ? ', post_type, post_status' : '' ) . ' FROM `' . esc_sql( $table ) . '` WHERE ' . $where . ' LIMIT 200';
-				$rows  = $wpdb->get_results( $wpdb->prepare( $sql, $like ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- built from DESCRIBE output and placeholders.
-				foreach ( (array) $rows as $r ) {
-					$job['rows']++;
-					if ( $table === $wpdb->options && preg_match( '/^(_transient|_site_transient|fwmss_|elementor_|rank_math|litespeed)/', $r['option_name'] ) ) { continue; }
-					if ( $table === $wpdb->posts && in_array( $r['post_type'], array( 'revision', 'customize_changeset', 'oembed_cache' ), true ) ) { continue; }
-					$v     = (string) $r['v'];
-					$label = $table . ( $table === $wpdb->options ? ' → ' . $r['option_name'] : ( isset( $r['id'] ) ? ' → ' . $col . ' (ID ' . $r['id'] . ( isset( $r['post_type'] ) ? ', ' . $r['post_type'] : '' ) . ')' : ' → ' . $col ) );
-					if ( preg_match( $strong, $v ) ) {
-						self::add( $job, 'critical', $label, 'Injected script or code in the database.', self::snippet( $v, $strong ), 'database' );
-					} elseif ( preg_match( $spam, $v ) && ! ( $table === $wpdb->options ) ) {
-						self::add( $job, 'suspicious', $label, 'Spam keywords found (pharma, casino or similar).', self::snippet( $v, $spam ), 'database' );
-					}
+			if ( empty( $job['meta'] ) ) {
+				$cols = $wpdb->get_results( 'DESCRIBE `' . esc_sql( $table ) . '`', ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- table name comes from SHOW TABLES.
+				$pk   = '';
+				$int  = false;
+				$npk  = 0;
+				$text = array();
+				foreach ( (array) $cols as $c ) {
+					if ( 'PRI' === $c['Key'] ) { $npk++; }
+					if ( 'PRI' === $c['Key'] && '' === $pk && preg_match( '/^[A-Za-z0-9_$\-]+$/', $c['Field'] ) ) { $pk = $c['Field']; $int = (bool) preg_match( '/int/i', $c['Type'] ); }
+					if ( preg_match( '/(text|char|blob)/i', $c['Type'] ) && preg_match( '/^[A-Za-z0-9_$\-]+$/', $c['Field'] ) ) { $text[] = $c['Field']; }
+				}
+				$int  = $int && 1 === $npk;
+				$max  = $int ? (int) $wpdb->get_var( 'SELECT MAX(`' . esc_sql( $pk ) . '`) FROM `' . esc_sql( $table ) . '`' ) : 0; // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
+				$rows = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s', $table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$job['meta'] = array( 'pk' => $pk, 'int' => $int, 'max' => $max, 'rows' => $rows, 'cols' => $text, 'c' => 0, 'from' => 0 );
+				if ( ! $text ) { self::next_table( $job ); continue; }
+				if ( ! $int && $rows > 200000 ) {
+					$job['skipped'][ $table ] = $table . ' (' . number_format_i18n( $rows ) . ' rows without a numeric key, too large to scan safely)';
+					self::next_table( $job );
+					continue;
 				}
 			}
-			$job['tpos']++;
+			$m   = $job['meta'];
+			$col = $m['cols'][ $m['c'] ];
+			$where = '(' . implode( ' OR ', array_fill( 0, count( $like ), '`' . esc_sql( $col ) . '` LIKE %s' ) ) . ')';
+			$args  = $like;
+			if ( $m['int'] ) {
+				$where .= ' AND `' . esc_sql( $m['pk'] ) . '` > %d AND `' . esc_sql( $m['pk'] ) . '` <= %d';
+				$args[] = (int) $m['from'];
+				$args[] = (int) $m['from'] + self::CHUNK;
+			}
+			$sql  = 'SELECT ' . ( $m['pk'] ? '`' . esc_sql( $m['pk'] ) . '` AS id, ' : '' ) . '`' . esc_sql( $col ) . '` AS v' . ( $table === $wpdb->options ? ', option_name' : '' ) . ( $table === $wpdb->posts ? ', post_type, post_status' : '' ) . ' FROM `' . esc_sql( $table ) . '` WHERE ' . $where . ' LIMIT 200';
+			$rows = $wpdb->get_results( $wpdb->prepare( $sql, $args ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- built from DESCRIBE output and placeholders.
+			if ( null === $rows || '' !== $wpdb->last_error ) {
+				$job['skipped'][ $table ] = $table . ' (the server stopped a slow query, partly checked)';
+				self::next_table( $job );
+				continue;
+			}
+			foreach ( (array) $rows as $r ) {
+				$job['rows']++;
+				if ( $table === $wpdb->options && preg_match( '/^(_transient|_site_transient|fwmss_|elementor_|rank_math|litespeed)/', $r['option_name'] ) ) { continue; }
+				if ( $table === $wpdb->posts && in_array( $r['post_type'], array( 'revision', 'customize_changeset', 'oembed_cache' ), true ) ) { continue; }
+				$v     = (string) $r['v'];
+				$label = $table . ( $table === $wpdb->options ? ' → ' . $r['option_name'] : ( isset( $r['id'] ) ? ' → ' . $col . ' (ID ' . $r['id'] . ( isset( $r['post_type'] ) ? ', ' . $r['post_type'] : '' ) . ')' : ' → ' . $col ) );
+				if ( preg_match( $strong, $v ) ) {
+					self::add( $job, 'critical', $label, 'Injected script or code in the database.', self::snippet( $v, $strong ), 'database', md5( $v ) );
+				} elseif ( preg_match( $spam, $v ) && ! ( $table === $wpdb->options ) ) {
+					self::add( $job, 'suspicious', $label, 'Spam keywords found (pharma, casino or similar).', self::snippet( $v, $spam ), 'database', md5( $v ) );
+				}
+			}
+			// Next chunk, next column, or next table.
+			if ( $m['int'] && $m['from'] + self::CHUNK < $m['max'] ) {
+				$job['meta']['from'] += self::CHUNK;
+			} elseif ( $m['c'] + 1 < count( $m['cols'] ) ) {
+				$job['meta']['c']++;
+				$job['meta']['from'] = 0;
+			} else {
+				self::next_table( $job );
+			}
 		}
+		$wpdb->suppress_errors( false );
 
 		if ( $job['tpos'] >= count( $job['tables'] ) ) {
 			// Site address and admins.
@@ -383,15 +493,27 @@ class FWMSS_Scanner {
 					self::add( $job, 'critical', $wpdb->options . ' → ' . $o, 'Site address looks broken or injected.', $u, 'database' );
 				}
 			}
-			foreach ( get_users( array( 'role' => 'administrator', 'fields' => array( 'ID', 'user_login', 'user_registered', 'user_email' ) ) ) as $u ) {
+			foreach ( get_users( array( 'role' => 'administrator', 'fields' => array( 'ID', 'user_login', 'user_registered', 'user_email', 'user_pass' ) ) ) as $u ) {
 				if ( strtotime( $u->user_registered ) > time() - 30 * DAY_IN_SECONDS ) {
-					self::add( $job, 'suspicious', $wpdb->users . ' → ' . $u->user_login . ' (ID ' . $u->ID . ')', 'Administrator account created in the last 30 days. Make sure you know this account.', $u->user_email, 'database' );
+					self::add( $job, 'suspicious', $wpdb->users . ' → ' . $u->user_login . ' (ID ' . $u->ID . ')', 'Administrator account created in the last 30 days. Make sure you know this account.', $u->user_email, 'database', md5( $u->user_login . '|' . $u->user_email . '|' . $u->user_pass ) );
 				}
 			}
 			$job['admins'] = count( get_users( array( 'role' => 'administrator', 'fields' => 'ID' ) ) );
 			$job['phase']  = 'done';
 		}
 		return $job;
+	}
+
+	private static function next_table( &$job ) {
+		$job['tpos']++;
+		$job['meta'] = array();
+	}
+
+	/** Tables that only hold logs, sessions or cache. Malware is not stored there and they can hold millions of rows. */
+	private static function is_log_table( $table ) {
+		global $wpdb;
+		$t = strtolower( substr( $table, strlen( $wpdb->prefix ) ) );
+		return (bool) preg_match( '/^(wf(hits|logins|blockediplog|livetraffichuman|filemods|knownfilelist|status|snipcache|crawlers|issues|pendingissues|trafficrates|reversecache|notifications|filechanges|securityevents|auditevents|ls_)|actionscheduler_logs|woocommerce_sessions|wc_rate_limits|litespeed_|redirection_(logs|404)|wpmailsmtp_debug|wpmailsmtp_tasks_meta|yoast_seo_links|statistics_|ahm_|aiowps_(events|audit_log|logged_in_users)|fwmss_)/', $t );
 	}
 
 	/* ---------------------------------------------------------- report */
@@ -414,7 +536,9 @@ class FWMSS_Scanner {
 			'critical' => $crit,
 			'total'    => count( $job['findings'] ),
 			'findings' => $job['findings'],
+			'skipped'  => isset( $job['skipped'] ) ? array_values( (array) $job['skipped'] ) : array(),
 		);
+		$report = self::apply_ignores( $report );
 		update_option( self::REPORT, $report, false );
 		$d = self::dir();
 		$key = preg_replace( '/[^A-Za-z0-9]/', '', (string) $job['key'] );
@@ -426,10 +550,10 @@ class FWMSS_Scanner {
 	public static function download() {
 		if ( ! current_user_can( 'manage_options' ) ) { wp_die( 'Not allowed.' ); }
 		check_admin_referer( 'fwmss_scan_report' );
-		$r = get_option( self::REPORT );
+		$r = self::apply_ignores( get_option( self::REPORT ) );
 		if ( ! is_array( $r ) ) { wp_die( 'No report yet.' ); }
 		$t  = "FWM Security malware scan report\nSite: " . home_url() . "\nDate: " . wp_date( 'Y-m-d H:i', $r['time'] ) . "\n";
-		$t .= sprintf( "Files scanned: %d | Core files checked: %d | Database tables: %d\nResult: %s\n\n", $r['files'], $r['core_n'], $r['tables'], $r['total'] ? $r['total'] . ' issue(s), ' . $r['critical'] . ' critical' : 'No known malware found' );
+		$t .= sprintf( "Files scanned: %d | Core files checked: %d | Database tables: %d\nResult: %s\n\n", $r['files'], $r['core_n'], $r['tables'], $r['total'] ? $r['total'] . ' issue(s), ' . $r['critical'] . ' critical' : 'No known malware found' ) . ( ! empty( $r['ignored'] ) ? "Ignored results: " . count( $r['ignored'] ) . "\n" : '' );
 		foreach ( $r['findings'] as $f ) {
 			$t .= strtoupper( $f['s'] ) . ' | ' . $f['w'] . "\n  " . $f['m'] . ( $f['x'] ? "\n  " . $f['x'] : '' ) . "\n\n";
 		}

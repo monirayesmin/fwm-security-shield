@@ -13,6 +13,7 @@ class FWMSS_Firewall {
 	const LOG     = 'fwmss_fw_log';
 	const GEO_URL = 'https://raw.githubusercontent.com/monirayesmin/fwm-security-shield/main/geo/';
 	const CRON    = 'fwmss_geo_update';
+	const GATE    = 'fwmss_geo';
 
 	public static function disabled() {
 		return defined( 'FWMSS_DISABLE_FIREWALL' ) && FWMSS_DISABLE_FIREWALL;
@@ -35,6 +36,18 @@ class FWMSS_Firewall {
 	}
 
 	/* ---------------------------------------------------------- checks */
+
+	/** This server's own addresses. Requests from the server to itself (WooCommerce, Action Scheduler, loopbacks) are never blocked. */
+	public static function server_ips() {
+		$ips = array( '127.0.0.1', '::1' );
+		foreach ( array( 'SERVER_ADDR', 'LOCAL_ADDR' ) as $k ) {
+			if ( ! empty( $_SERVER[ $k ] ) ) {
+				$v = sanitize_text_field( wp_unslash( $_SERVER[ $k ] ) );
+				if ( false !== filter_var( $v, FILTER_VALIDATE_IP ) ) { $ips[] = $v; }
+			}
+		}
+		return array_values( array_unique( $ips ) );
+	}
 
 	private static function is_trusted_user() {
 		return is_user_logged_in() && current_user_can( 'manage_options' );
@@ -68,12 +81,14 @@ class FWMSS_Firewall {
 			if ( $why ) { self::block( $ip, $why ); }
 		}
 
-		if ( FWMSS::opt( 'geo_enable' ) ) {
+		// The server's own requests skip only the country check; attack rules still apply to them.
+		if ( FWMSS::opt( 'geo_enable' ) && ! in_array( $ip, self::server_ips(), true ) ) {
 			$scope = FWMSS::opt( 'geo_scope' );
 			$xmlrpc = defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST;
 			if ( 'site' === $scope || $xmlrpc ) {
 				if ( 'site' === $scope && ! $xmlrpc && FWMSS::opt( 'geo_bots' ) && self::is_search_bot( $ip ) ) { return; }
 				self::check_country( $ip );
+				if ( 'site' === $scope ) { self::cache_gate(); }
 			}
 		}
 	}
@@ -81,8 +96,34 @@ class FWMSS_Firewall {
 	public static function check_login() {
 		if ( ! FWMSS::opt( 'geo_enable' ) ) { return; }
 		$ip = FWMSS_Limiter::ip();
-		if ( self::ip_listed( $ip, 'fw_allow_ips' ) ) { return; }
+		if ( in_array( $ip, self::server_ips(), true ) || self::ip_listed( $ip, 'fw_allow_ips' ) ) { return; }
 		self::check_country( $ip );
+	}
+
+	/**
+	 * Page caches (LiteSpeed, WP Super Cache, WP Rocket...) send saved pages before this plugin runs.
+	 * So a visitor only gets cached pages after passing the country check once: the first request
+	 * of a visitor without the pass cookie is never cached, and caches keep a separate copy per cookie.
+	 */
+	private static function cache_gate() {
+		if ( is_admin() || wp_doing_ajax() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || headers_sent() ) { return; }
+		header( 'X-LiteSpeed-Vary: cookie=' . self::GATE );
+		if ( isset( $_COOKIE[ self::GATE ] ) && '1' === $_COOKIE[ self::GATE ] ) { return; }
+		if ( ! defined( 'DONOTCACHEPAGE' ) ) { define( 'DONOTCACHEPAGE', true ); } // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- standard cache-plugin constant.
+		header( 'X-LiteSpeed-Cache-Control: no-cache' );
+		header( 'Cache-Control: no-store, max-age=0' );
+		$path = COOKIEPATH ? COOKIEPATH : '/';
+		if ( PHP_VERSION_ID >= 70300 ) {
+			setcookie( self::GATE, '1', array( 'expires' => time() + DAY_IN_SECONDS, 'path' => $path, 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax' ) );
+		} else {
+			setcookie( self::GATE, '1', time() + DAY_IN_SECONDS, $path . '; samesite=Lax', '', is_ssl(), true );
+		}
+	}
+
+	/** Lets WP Super Cache keep a separate copy for visitors who passed the check. */
+	public static function sync_cache_cookie( $on ) {
+		if ( $on && function_exists( 'wpsc_add_cookie' ) ) { wpsc_add_cookie( self::GATE ); }
+		if ( ! $on && function_exists( 'wpsc_delete_cookie' ) ) { wpsc_delete_cookie( self::GATE ); }
 	}
 
 	private static function check_country( $ip ) {
