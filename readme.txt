@@ -4,7 +4,7 @@ Tags: security, two-factor, ssl, login, recaptcha
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.4.0
+Stable tag: 1.4.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -119,6 +119,14 @@ QR codes are drawn in the browser with qrcode-generator by Kazuhiko Arase (MIT l
 7. Two-factor login setup with a QR code.
 
 == Changelog ==
+
+= 1.4.1 =
+* Security: search engine bot check now also confirms IPv6 addresses by forward DNS, so a fake reverse DNS name cannot get past country blocking.
+* Security: IP block and allow lists match every IPv6 spelling of an address.
+* Security: firewall rules rewritten so long crafted URLs cannot slow them down or slip past them.
+* Security: the firewall log is written at most once per second, so attack floods cannot overload the database.
+* Security: malware scan work files get random names, and only plain table and column names are used in scan queries.
+* reCAPTCHA box is also added to Elementor forms that have no standard submit field.
 
 = 1.4.0 =
 * New name: FWM Security – Malware Scanner, Login Protection & 2FA, with the Fix WP Malware logo.
