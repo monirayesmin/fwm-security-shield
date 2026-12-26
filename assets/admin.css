@@ -130,3 +130,6 @@
 .fwmss-help{background:#f0f6fc;border:1px solid #c5d9ed;border-radius:10px;padding:14px 16px;margin-top:14px;display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .fwmss-help p{margin:0}
 @media(max-width:782px){.fwmss-steps,.fwmss-sum{grid-template-columns:1fr 1fr}}
+.fwmss .notice,.fwmss .notice p,.fwmss-head .notice p{color:#1d2327}.fwmss .notice a{color:#2271b1}.fwmss-head .notice{flex-basis:100%}
+.fwmss-rtabs{display:flex;gap:6px;margin:16px 0 0;border-bottom:1px solid #dcdcde}.fwmss-rtabs button{background:#f0f0f1;border:1px solid #dcdcde;border-bottom:none;border-radius:8px 8px 0 0;padding:9px 16px;font-size:14px;font-weight:600;color:#50575e;cursor:pointer;margin-bottom:-1px}.fwmss-rtabs button.on{background:#fff;color:#2271b1;text-decoration:underline}
+.fwmss-find .fwmss-ign{display:flex;flex-direction:column;gap:6px;margin-left:auto;flex:none}.fwmss-find .lv.ignored{background:#ececee;color:#50575e}.fwmss-find .ign-by{font-size:12px;color:#787c82;margin:4px 0 0}

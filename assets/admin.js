@@ -216,18 +216,27 @@
 	function setP(p){arc.style.strokeDashoffset=C-C*Math.min(100,p)/100;pct.textContent=Math.round(p)+'%';}
 	function steps(active,doneAll){var order=['core','plugins','uploads','db'],ai=order.indexOf(active);box.querySelectorAll('.fwmss-steps div').forEach(function(el,i){el.classList.toggle('is-done',doneAll||i<ai);el.classList.toggle('is-run',!doneAll&&i===ai);});}
 	function stepOf(f){if(!f){return 'core';}if(/^wp-content\/uploads\//.test(f)){return 'uploads';}if(/^wp-content\//.test(f)){return 'plugins';}return 'core';}
-	function post(a){var fd=new FormData();fd.append('action',a);fd.append('nonce',d.nonce);return fetch(d.ajax,{method:'POST',credentials:'same-origin',body:fd}).then(function(r){return r.json();});}
+	function post(a,x){var fd=new FormData();fd.append('action',a);fd.append('nonce',d.nonce);Object.keys(x||{}).forEach(function(k){fd.append(k,x[k]);});return fetch(d.ajax,{method:'POST',credentials:'same-origin',body:fd}).then(function(r){return r.text().then(function(t){try{return JSON.parse(t);}catch(e){throw new Error('The server stopped this step (HTTP '+r.status+'). It may have taken too long or run out of memory.');}});});}
+	var tabOn='found';
 	function show(r){
 		ring.classList.remove('is-run');steps('',true);
 		var bad=r.total>0;ring.classList.toggle('is-bad',bad);ring.classList.toggle('is-ok',!bad);setP(100);
-		pct.textContent=bad?r.total:'\u2713';sub.textContent=bad?(r.total===1?'issue found':'issues found'):'No known malware found';
+		pct.textContent=bad?r.total:'\u2713';var nig=(r.ignored||[]).length;sub.textContent=bad?(r.total===1?'issue found':'issues found'):(nig?'Clean, '+nig+' ignored':'No known malware found');
 		var dt=new Date(r.time*1000).toLocaleString();
 		var h='<div class="fwmss-rep-h"><div><h3 class="'+(bad?'bad':'ok')+'">'+(bad?'\u26A0 '+r.total+' issue(s) found, '+r.critical+' critical':'\u2713 Your site is clean')+'</h3><p class="fwmss-note">Scanned '+esc(dt)+' · took '+Math.max(1,Math.round(r.took/60))+' min</p></div><a class="button" href="'+esc(d.dl)+'">Download report</a></div>';
 		h+='<div class="fwmss-sum"><div><b>'+r.files+'</b>files scanned</div><div><b>'+(r.core_ok?r.core_n:'n/a')+'</b>core files checked</div><div><b>'+r.official+' + '+r.premium+'</b>wp.org + other plugins</div><div><b>'+r.tables+'</b>database tables</div></div>';
 		if(!r.core_ok){h+='<p class="fwmss-note">Official core checksums could not be loaded, so core files were checked with patterns only.</p>';}
-		(r.findings||[]).forEach(function(f){h+='<div class="fwmss-find"><span class="lv '+esc(f.s)+'">'+(f.s==='critical'?'CRITICAL':'SUSPICIOUS')+'</span><div><code>'+esc(f.w)+'</code><p>'+esc(f.m)+'</p>'+(f.x?'<pre>'+esc(f.x)+'</pre>':'')+'</div></div>';});
+		var ig=r.ignored||[],fl=r.findings||[];
+		if((r.skipped||[]).length){h+='<p class="fwmss-note">Skipped database tables: '+r.skipped.map(esc).join(', ')+'.</p>';}
+		h+='<div class="fwmss-rtabs"><button type="button" data-t="found" class="'+(tabOn==='found'?'on':'')+'">Results Found ('+fl.length+')</button><button type="button" data-t="ign" class="'+(tabOn==='ign'?'on':'')+'">Ignored Results ('+ig.length+')</button></div><div class="fwmss-rlist" style="padding-top:10px">';
+		var list=tabOn==='found'?fl:ig;
+		if(!list.length){h+='<p class="fwmss-note">'+(tabOn==='found'?'No new issues have been found.':'Nothing is ignored.')+'</p>';}
+		list.forEach(function(f){var g=f.ig;h+='<div class="fwmss-find"><span class="lv '+(g?'ignored':esc(f.s))+'">'+(g?'IGNORED':(f.s==='critical'?'CRITICAL':'SUSPICIOUS'))+'</span><div style="flex:1;min-width:0"><code>'+esc(f.w)+'</code><p>'+esc(f.m)+'</p>'+(f.x?'<pre>'+esc(f.x)+'</pre>':'')+(g?'<p class="ign-by">'+(g.mode==='always'?'Always ignored':'Ignored until it changes')+' · by '+esc(g.by)+' · '+esc(new Date(g.t*1000).toLocaleString())+'</p>':'')+'</div><div class="fwmss-ign">'+(g?'<button type="button" class="button" data-k="'+esc(f.k)+'" data-m="restore">Restore</button>':'<button type="button" class="button" data-k="'+esc(f.k)+'" data-m="change">Ignore until it changes</button><button type="button" class="button" data-k="'+esc(f.k)+'" data-m="always">Always ignore</button>')+'</div></div>';});
+		h+='</div>';
 		h+='<div class="fwmss-help"><p><strong>'+(bad?'Need help removing this malware?':'Want a full manual check?')+'</strong> This scanner only reports. Fix the items manually, then scan again. For a full manual scan and cleanup by experts, contact Fix WP Malware.</p><a class="button button-primary" target="_blank" rel="noopener" href="'+esc(d.help)+'">Get a full scan</a></div>';
 		rep.innerHTML=h;go.textContent='Scan again';go.disabled=false;now.textContent='';
+		rep.querySelectorAll('.fwmss-rtabs button').forEach(function(b){b.addEventListener('click',function(){tabOn=b.getAttribute('data-t');show(r);});});
+		rep.querySelectorAll('.fwmss-ign button').forEach(function(b){b.addEventListener('click',function(){b.disabled=true;post('fwmss_scan_ignore',{k:b.getAttribute('data-k'),mode:b.getAttribute('data-m')}).then(function(j){if(!j||!j.success){throw new Error(j&&j.data&&j.data.message?j.data.message:'Could not save.');}d.report=j.data.report;show(j.data.report);}).catch(function(e){b.disabled=false;now.textContent='Error: '+e.message;});});});
 	}
 	function loop(){post('fwmss_scan_step').then(function(j){
 		if(!j||!j.success){throw new Error(j&&j.data&&j.data.message?j.data.message:'Scan stopped.');}
