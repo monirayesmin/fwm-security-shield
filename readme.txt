@@ -4,7 +4,7 @@ Tags: security, two-factor, ssl, login, recaptcha
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.4.4
+Stable tag: 1.5.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -119,6 +119,15 @@ QR codes are drawn in the browser with qrcode-generator by Kazuhiko Arase (MIT l
 7. Two-factor login setup with a QR code.
 
 == Changelog ==
+
+= 1.5.0 =
+* Malware scan: Results Found and Ignored Results tabs. Ignore a result until it changes, or always. Restore it any time.
+* Malware scan: large databases are scanned in small parts, log and cache tables are skipped, and slow queries are stopped, so big WooCommerce sites no longer show a JSON error.
+* Malware scan: clear error message when the server stops a step.
+* Firewall: whole-site country blocking now works with page caches (LiteSpeed, WP Super Cache and others).
+* Firewall: this server's own requests are never blocked by country rules, so WooCommerce background tasks keep working.
+* Notices from other plugins now show below the header and are easy to read.
+* New tab order: Overview, Malware Scan, Firewall, Login Protection, Hardening, Security Headers, SSL and Updates. Blocked IPs moved into Login Protection.
 
 = 1.4.4 =
 * Malware scan: guard index.php files that hold only plain text (like All-in-One WP Migration's "Kangaroos cannot jump here") are no longer reported.

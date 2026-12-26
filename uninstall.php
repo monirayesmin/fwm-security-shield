@@ -8,7 +8,7 @@ delete_option( 'fwmss_updates' );
 foreach ( array( '_fwmss_2fa_secret', '_fwmss_2fa_pending', '_fwmss_2fa_backup', '_fwmss_2fa_last', '_fwmss_2fa_fails' ) as $fwmss_key ) {
 	delete_metadata( 'user', 0, $fwmss_key, '', true );
 }
-foreach ( array( 'fwmss_fw_log', 'fwmss_geo_updated', 'fwmss_scan_report', 'fwmss_scan_job' ) as $fwmss_opt ) {
+foreach ( array( 'fwmss_fw_log', 'fwmss_geo_updated', 'fwmss_scan_report', 'fwmss_scan_job', 'fwmss_scan_ignored' ) as $fwmss_opt ) {
 	delete_option( $fwmss_opt );
 }
 wp_clear_scheduled_hook( 'fwmss_geo_update' );
