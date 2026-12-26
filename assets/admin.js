@@ -207,3 +207,36 @@
 		} );
 	}
 }() );
+(function(){var q=document.querySelector('.fwmss-cc-q');if(!q){return;}q.addEventListener('input',function(){var v=q.value.toLowerCase().trim();document.querySelectorAll('.fwmss-cc-list label').forEach(function(l){l.classList.toggle('is-hidden',v!==''&&l.getAttribute('data-n').indexOf(v)===-1);});});})();
+/* Malware scan */
+(function(){
+	var box=document.getElementById('fwmss-scan'),d=window.FWMSS;if(!box||!d){return;}
+	var ring=document.getElementById('fwmss-ring'),arc=document.getElementById('fwmss-arc'),pct=document.getElementById('fwmss-pct'),sub=document.getElementById('fwmss-sub'),now=document.getElementById('fwmss-now'),go=document.getElementById('fwmss-scan-go'),rep=document.getElementById('fwmss-report'),C=540.4;
+	function esc(s){var e=document.createElement('div');e.textContent=s==null?'':String(s);return e.innerHTML;}
+	function setP(p){arc.style.strokeDashoffset=C-C*Math.min(100,p)/100;pct.textContent=Math.round(p)+'%';}
+	function steps(active,doneAll){var order=['core','plugins','uploads','db'],ai=order.indexOf(active);box.querySelectorAll('.fwmss-steps div').forEach(function(el,i){el.classList.toggle('is-done',doneAll||i<ai);el.classList.toggle('is-run',!doneAll&&i===ai);});}
+	function stepOf(f){if(!f){return 'core';}if(/^wp-content\/uploads\//.test(f)){return 'uploads';}if(/^wp-content\//.test(f)){return 'plugins';}return 'core';}
+	function post(a){var fd=new FormData();fd.append('action',a);fd.append('nonce',d.nonce);return fetch(d.ajax,{method:'POST',credentials:'same-origin',body:fd}).then(function(r){return r.json();});}
+	function show(r){
+		ring.classList.remove('is-run');steps('',true);
+		var bad=r.total>0;ring.classList.toggle('is-bad',bad);ring.classList.toggle('is-ok',!bad);setP(100);
+		pct.textContent=bad?r.total:'\u2713';sub.textContent=bad?(r.total===1?'issue found':'issues found'):'No known malware found';
+		var dt=new Date(r.time*1000).toLocaleString();
+		var h='<div class="fwmss-rep-h"><div><h3 class="'+(bad?'bad':'ok')+'">'+(bad?'\u26A0 '+r.total+' issue(s) found, '+r.critical+' critical':'\u2713 Your site is clean')+'</h3><p class="fwmss-note">Scanned '+esc(dt)+' · took '+Math.max(1,Math.round(r.took/60))+' min</p></div><a class="button" href="'+esc(d.dl)+'">Download report</a></div>';
+		h+='<div class="fwmss-sum"><div><b>'+r.files+'</b>files scanned</div><div><b>'+(r.core_ok?r.core_n:'n/a')+'</b>core files checked</div><div><b>'+r.official+' + '+r.premium+'</b>wp.org + other plugins</div><div><b>'+r.tables+'</b>database tables</div></div>';
+		if(!r.core_ok){h+='<p class="fwmss-note">Official core checksums could not be loaded, so core files were checked with patterns only.</p>';}
+		(r.findings||[]).forEach(function(f){h+='<div class="fwmss-find"><span class="lv '+esc(f.s)+'">'+(f.s==='critical'?'CRITICAL':'SUSPICIOUS')+'</span><div><code>'+esc(f.w)+'</code><p>'+esc(f.m)+'</p>'+(f.x?'<pre>'+esc(f.x)+'</pre>':'')+'</div></div>';});
+		h+='<div class="fwmss-help"><p><strong>'+(bad?'Need help removing this malware?':'Want a full manual check?')+'</strong> This scanner only reports. Fix the items manually, then scan again. For a full manual scan and cleanup by experts, contact Fix WP Malware.</p><a class="button button-primary" target="_blank" rel="noopener" href="'+esc(d.help)+'">Get a full scan</a></div>';
+		rep.innerHTML=h;go.textContent='Scan again';go.disabled=false;now.textContent='';
+	}
+	function loop(){post('fwmss_scan_step').then(function(j){
+		if(!j||!j.success){throw new Error(j&&j.data&&j.data.message?j.data.message:'Scan stopped.');}
+		var r=j.data;if(r.done){show(r.report);return;}
+		setP(r.pct);sub.textContent=r.phase==='db'?'Checking the database…':(r.pos+' / '+r.total+' files');now.textContent='Checking: '+r.now;steps(r.phase==='db'?'db':stepOf(r.now),false);loop();
+	}).catch(function(e){ring.classList.remove('is-run');now.textContent='Error: '+e.message+' Click the button to try again.';go.disabled=false;});}
+	go.addEventListener('click',function(){
+		go.disabled=true;rep.innerHTML='';ring.classList.remove('is-bad','is-ok');ring.classList.add('is-run');setP(0);sub.textContent='Preparing…';now.textContent='Listing files and loading official checksums…';steps('core',false);
+		post('fwmss_scan_start').then(function(j){if(!j||!j.success){throw new Error(j&&j.data&&j.data.message?j.data.message:'Could not start.');}loop();}).catch(function(e){ring.classList.remove('is-run');now.textContent='Error: '+e.message;go.disabled=false;});
+	});
+	if(d.report&&d.report.time){show(d.report);}
+})();
