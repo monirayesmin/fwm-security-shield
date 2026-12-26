@@ -312,6 +312,8 @@ class FWMSS_Scanner {
 	/** Empty index.php files that plugins drop in folders to stop directory listing ("Silence is golden"). */
 	private static function is_guard_file( $abs, $base ) {
 		if ( 'index.php' !== $base || filesize( $abs ) > 300 ) { return false; }
+		$raw = (string) file_get_contents( $abs ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		if ( false === strpos( $raw, '<?' ) && false === stripos( $raw, '<script' ) ) { return true; } // Plain text only, no code.
 		$c = preg_replace( '#/\*.*?\*/|//[^\n]*|\#[^\n]*#s', '', (string) file_get_contents( $abs ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 		$c = trim( preg_replace( '/\s+/', '', str_replace( array( '<?php', '?>' ), '', $c ) ) );
 		return '' === $c || preg_match( '/^(echo|print)?[\'"][^\'"$<>]{0,60}[\'"];?$/', $c ) || preg_match( '/^(exit|die)(\(\))?;?$/', $c );
