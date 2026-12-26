@@ -4,7 +4,7 @@ Tags: security, two-factor, ssl, login, recaptcha
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.4.1
+Stable tag: 1.4.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -119,6 +119,9 @@ QR codes are drawn in the browser with qrcode-generator by Kazuhiko Arase (MIT l
 7. Two-factor login setup with a QR code.
 
 == Changelog ==
+
+= 1.4.2 =
+* Fix: default themes and plugins that came with WordPress (like Twenty Twenty-Five) are no longer reported as changed core files after they update. They are scanned for malware code instead.
 
 = 1.4.1 =
 * Security: search engine bot check now also confirms IPv6 addresses by forward DNS, so a fake reverse DNS name cannot get past country blocking.

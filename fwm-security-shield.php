@@ -3,7 +3,7 @@
  * Plugin Name:       FWM Security – Malware Scanner, Login Protection & 2FA
  * Plugin URI:        https://fixwpmalware.com/free-wordpress-security-plugin/
  * Description:       Free WordPress security plugin: malware scanner, firewall with country blocking, login protection, two-factor login, reCAPTCHA, security headers, SSL fix and update control. Built by Fix WP Malware.
- * Version:           1.4.1
+ * Version:           1.4.2
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            Fix WP Malware
@@ -15,7 +15,7 @@
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
-define( 'FWMSS_VER', '1.4.1' );
+define( 'FWMSS_VER', '1.4.2' );
 define( 'FWMSS_FILE', __FILE__ );
 define( 'FWMSS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FWMSS_URL', plugin_dir_url( __FILE__ ) );
