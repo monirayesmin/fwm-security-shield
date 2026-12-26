@@ -245,7 +245,9 @@ class FWMSS_Scanner {
 			$in_core = 0 === strpos( $rel, 'wp-admin/' ) || 0 === strpos( $rel, 'wp-includes/' ) || ( false === strpos( $rel, '/' ) && 0 === strpos( $base, 'wp-' ) );
 
 			// 1. Core checksums.
-			if ( $job['core_ok'] && isset( $core[ $rel ] ) ) {
+			// Bundled themes and plugins (Twenty Twenty-Five, Akismet...) update on their own, so their files are
+			// pattern-scanned below instead of being compared with the copy that shipped with WordPress.
+			if ( $job['core_ok'] && isset( $core[ $rel ] ) && 0 !== strpos( $rel, 'wp-content/' ) ) {
 				$job['core_n']++;
 				if ( md5_file( $abs ) !== $core[ $rel ] && ( $isphp || in_array( $ext, array( 'js', 'html', 'htm' ), true ) ) ) {
 					$job['core_bad']++;
