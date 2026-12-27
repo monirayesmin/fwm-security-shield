@@ -1,4 +1,4 @@
-# FWM Security Shield
+# FWM Security
 
 Free WordPress security plugin by [Fix WP Malware](https://fixwpmalware.com/): malware scanner, firewall, security headers, two-factor login (Google Authenticator), custom login URL, reCAPTCHA, login lockouts, one-click SSL fix, database URL replace, update control and WordPress hardening.
 
@@ -22,4 +22,4 @@ Optional, later: to also publish on WordPress.org, add the repository secrets `S
 
 ## What the client version loads from GitHub
 
-The version from this page (not the WordPress.org one) also loads updates, the malware pattern list (`signatures/`) and the DB-IP country database (`geo/`, CC BY 4.0) from this repository. The site address is not part of the update request.
+The version from this page (not the WordPress.org one) also loads updates, the checksums of its own files, the malware pattern list (`signatures/`) and the DB-IP country database (`geo/`, CC BY 4.0) from this repository. The site address is not part of the update request.

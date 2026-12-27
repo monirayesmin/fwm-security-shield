@@ -115,14 +115,8 @@ Google's terms of service: https://policies.google.com/terms
 Google's privacy policy: https://policies.google.com/privacy
 
 = WordPress.org =
-When you start a malware scan, the plugin loads the official checksums of WordPress and of your wordpress.org plugins. It sends the WordPress version and language to api.wordpress.org, and the names and versions of those plugins to downloads.wordpress.org.
+When you start a malware scan, the plugin loads the official checksums of WordPress and of your wordpress.org plugins, this plugin included. It sends the WordPress version and language to api.wordpress.org, and the names and versions of those plugins to downloads.wordpress.org.
 Privacy policy: https://wordpress.org/about/privacy/
-
-= GitHub =
-When you start a malware scan, the plugin loads the checksums of its own files from its public repository, https://github.com/monirayesmin/fwm-security-shield, to find out if somebody changed them. Only the plugin version is part of the request. No site address, site content or visitor data is sent.
-
-GitHub's terms of service: https://docs.github.com/site-policy/github-terms/github-terms-of-service
-GitHub's privacy statement: https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement
 
 = Your own site and Fix WP Malware =
 The SSL check in the one-click fix sends one request from your site to its own https address. No data goes to anyone else.

@@ -15,6 +15,18 @@
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
+// Another copy of FWM Security is already running (for example the GitHub and the WordPress.org version): do not load twice.
+if ( defined( 'FWMSS_VER' ) ) {
+	add_action(
+		'admin_notices',
+		static function () {
+			if ( ! current_user_can( 'activate_plugins' ) ) { return; }
+			echo '<div class="notice notice-warning"><p>' . esc_html__( 'Two copies of FWM Security are active. Only one is running. Deactivate the other copy, but do not delete it, because deleting it also removes your FWM Security settings.', 'fwm-security-shield' ) . '</p></div>';
+		}
+	);
+	return;
+}
+
 define( 'FWMSS_VER', '1.6.0' );
 define( 'FWMSS_FILE', __FILE__ );
 define( 'FWMSS_DIR', plugin_dir_path( __FILE__ ) );

@@ -1,5 +1,9 @@
 <?php
 if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) { exit; }
+// Keep the settings when the other copy (GitHub or WordPress.org version) is still installed: both use the same ones.
+foreach ( (array) glob( WP_PLUGIN_DIR . '/fwm-security*/includes/class-scanner.php' ) as $fwmss_copy ) {
+	if ( wp_normalize_path( dirname( $fwmss_copy, 2 ) ) !== wp_normalize_path( __DIR__ ) ) { return; }
+}
 delete_option( 'fwmss_settings' );
 delete_option( 'fwmss_version' );
 delete_option( 'fwmss_lock_log' );
