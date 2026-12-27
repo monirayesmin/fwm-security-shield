@@ -1,4 +1,4 @@
-/* FWM Security Shield admin: SSL fix and URL replace. */
+/* FWM Security admin: SSL fix and URL replace. */
 ( function () {
 	'use strict';
 	// Sub-menus inside a tab (Login, Updates).
