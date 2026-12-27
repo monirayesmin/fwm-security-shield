@@ -217,7 +217,7 @@
 	function steps(active,doneAll){var order=['core','plugins','uploads','db'],ai=order.indexOf(active);box.querySelectorAll('.fwmss-steps div').forEach(function(el,i){el.classList.toggle('is-done',doneAll||i<ai);el.classList.toggle('is-run',!doneAll&&i===ai);});}
 	function stepOf(f){if(!f){return 'core';}if(/^wp-content\/uploads\//.test(f)){return 'uploads';}if(/^wp-content\//.test(f)){return 'plugins';}return 'core';}
 	function post(a,x){var fd=new FormData();fd.append('action',a);fd.append('nonce',d.nonce);Object.keys(x||{}).forEach(function(k){fd.append(k,x[k]);});return fetch(d.ajax,{method:'POST',credentials:'same-origin',body:fd}).then(function(r){return r.text().then(function(t){try{return JSON.parse(t);}catch(e){throw new Error('The server stopped this step (HTTP '+r.status+'). It may have taken too long or run out of memory.');}});});}
-	var T=d.scan||{},tabOn='found',flt='all',open={},last=null;
+	var T=d.scan||{},tabOn='found',flt='all',open={},last=null,skipOn=false;
 	function tx(k){var a=arguments;return String(T[k]||'').replace(/%(\d)\$s/g,function(m,n){return a[n]==null?'':a[n];});}
 	function when(t){return new Date(t*1000).toLocaleString();}
 	function save(k,mode){return post('fwmss_scan_ignore',{k:k,mode:mode}).then(function(j){if(!j||!j.success){throw new Error(j&&j.data&&j.data.message?j.data.message:tx('fail'));}d.report=j.data.report;});}
@@ -255,9 +255,13 @@
 		pct.textContent=bad?n:'\u2713';sub.textContent=bad?(warn?tx('review'):tx(n===1?'issue1':'issues')):tx('clean');
 		var head=bad?(warn?tx(n===1?'hWarn1':'hWarn',n):'\u26A0 '+tx(n===1?'hBad1':'hBad',n,crit)):'\u2713 '+tx('hClean');
 		var h='<div class="fwmss-rep-h"><div><h3 class="'+(warn?'warn':bad?'bad':'ok')+'">'+esc(head)+'</h3><p class="fwmss-note">Scanned '+esc(when(r.time))+' · took '+Math.max(1,Math.round(r.took/60))+' min</p></div><a class="button" href="'+esc(d.dl)+'">Download report</a></div>';
-		h+='<div class="fwmss-sum"><div><b>'+r.files+'</b>files scanned</div><div><b>'+(r.core_ok?r.core_n:'n/a')+'</b>core files checked</div><div><b>'+r.official+' + '+r.premium+'</b>wp.org + other plugins</div><div><b>'+r.tables+'</b>database tables</div></div>';
+		var sk=r.skip||{n:0,logs:[],other:[]};
+		function num(x){return (+x||0).toLocaleString('en-US');}
+		h+='<div class="fwmss-sum">'+[[num(r.files),'sFiles'],[r.core_ok?num(r.core_n):'n/a','sCore'],[num(+r.official+ +r.premium),'sPlugins'],[num(Math.max(0,r.tables-sk.n)),'sTables']].map(function(x){return '<div><b>'+x[0]+'</b>'+esc(tx(x[1]))+'</div>';}).join('')+'</div>';
 		if(!r.core_ok){h+='<p class="fwmss-note">Official core checksums could not be loaded, so core files were checked with patterns only.</p>';}
-		if((r.skipped||[]).length){h+='<p class="fwmss-note">Skipped database tables: '+r.skipped.map(esc).join(', ')+'.</p>';}
+		if(sk.n){h+='<details class="fwmss-skip"'+(skipOn?' open':'')+'><summary><i>\u2713</i><span><b>'+esc(tx(sk.n===1?'sk1':'sk',sk.n))+'</b> '+esc(tx('skWhy'))+'</span><em class="s">'+esc(tx('skShow'))+'</em><em class="d">'+esc(tx('skHide'))+'</em></summary><div>'+sk.logs.map(function(g){return '<p><b>'+esc(g[0])+' ('+g[1].length+')</b><span>'+g[1].map(function(t){return '<code>'+esc(t)+'</code>';}).join('')+'</span></p>';}).join('')+(+r.ai_n?'<p class="fwmss-note">'+esc(tx('skAi',r.ai_n))+'</p>':'')+'</div></details>';}
+		else if(+r.ai_n){h+='<p class="fwmss-note">'+esc(tx('skAi',r.ai_n))+'</p>';}
+		if(sk.other.length){h+='<div class="fwmss-nc"><p>'+esc(tx('skOther',sk.other.join(', ')))+'</p></div>';}
 		h+='<div class="fwmss-rtabs">';
 		[['found','found'],['safe','safe'],['ign','ignored']].forEach(function(t){h+='<button type="button" data-t="'+t[0]+'" class="'+(tabOn===t[0]?'on':'')+'">'+esc(tx(t[1]))+' ('+lists[t[0]].length+')</button>';});
 		h+='</div><div class="fwmss-rlist" style="padding-top:10px">';
@@ -292,6 +296,7 @@
 		h+='</div>';
 		h+='<div class="fwmss-help"><p><strong>'+esc(tx(bad?'helpBad':'helpOk'))+'</strong> '+esc(tx(bad?'helpBad2':'helpOk2'))+'</p><a class="button button-primary" target="_blank" rel="noopener" href="'+esc(d.help)+'">'+esc(tx('helpBtn'))+'</a></div>';
 		rep.innerHTML=h;go.textContent='Scan again';go.disabled=false;
+		var sb=rep.querySelector('.fwmss-skip');if(sb){sb.addEventListener('toggle',function(){skipOn=sb.open;});}
 		function on(sel,fn){rep.querySelectorAll(sel).forEach(function(b){b.addEventListener('click',function(){fn(b);});});}
 		on('[data-t]',function(b){tabOn=b.getAttribute('data-t');last=null;show(r);});
 		on('[data-f]',function(b){flt=b.getAttribute('data-f');show(r);});
