@@ -84,7 +84,8 @@ class FWMSS_Admin {
 			array(
 				'ajax'  => admin_url( 'admin-ajax.php' ),
 				'nonce' => wp_create_nonce( 'fwmss_ajax' ),
-				'report' => FWMSS_Scanner::apply_ignores( get_option( FWMSS_Scanner::REPORT, null ) ),
+				'report' => FWMSS_Scanner::allowed() ? FWMSS_Scanner::for_screen( get_option( FWMSS_Scanner::REPORT, null ) ) : null,
+				'scan'   => FWMSS_Scanner::texts(),
 				'dl'     => wp_nonce_url( admin_url( 'admin-post.php?action=fwmss_scan_report' ), 'fwmss_scan_report' ),
 				'help'   => 'https://fixwpmalware.com/services/wordpress-malware-removal/',
 				'i18n'  => array(
@@ -150,7 +151,7 @@ class FWMSS_Admin {
 		if ( 'quick' === $action ) {
 			// Recommended settings in one click (login URL stays as it is).
 			$d = FWMSS::defaults();
-			$keep = array( 'login_url_enable', 'login_slug', 'login_block', 'cap_enable', 'cap_site', 'cap_secret', 'lim_whitelist', 'lim_ip_source', 'ssl_redirect', 'ssl_mixed', 'ssl_proxy' );
+			$keep = array( 'login_url_enable', 'login_slug', 'login_block', 'cap_enable', 'cap_site', 'cap_secret', 'cap_elementor', 'lim_whitelist', 'lim_ip_source', 'ssl_redirect', 'ssl_mixed', 'ssl_proxy' );
 			$new = array();
 			foreach ( $d as $k => $v ) { if ( ! in_array( $k, $keep, true ) ) { $new[ $k ] = $v; } }
 			FWMSS::save( $new );
@@ -523,9 +524,14 @@ class FWMSS_Admin {
 		self::toggle( 'cap_login', 'On the login form' );
 		self::toggle( 'cap_lost', 'On the lost password form' );
 		self::toggle( 'cap_register', 'On the registration form' );
-		self::toggle( 'cap_forms', 'On contact forms (Elementor Pro Forms, Contact Form 7, WPForms)' );
+		$names = 'Contact Form 7, WPForms, Fluent Forms, Forminator' . ( FWMSS::opt( 'cap_elementor' ) ? ', Elementor Pro Forms' : '' );
+		/* translators: %s: names of form plugins. */
+		self::toggle( 'cap_forms', sprintf( __( 'On contact forms (%s)', 'fwm-security-shield' ), $names ) );
+		echo '<div class="fwmss-short"><strong>' . esc_html__( 'Or use the shortcode', 'fwm-security-shield' ) . '</strong><p>' . esc_html__( 'Paste it inside any form, exactly where you want the reCAPTCHA box to appear.', 'fwm-security-shield' ) . '</p>';
+		echo '<div class="fwmss-short-r"><code>[fwm_recaptcha]</code><button type="button" class="button" id="fwmss-copy" data-copy="[fwm_recaptcha]" data-done="' . esc_attr__( 'Copied', 'fwm-security-shield' ) . '">' . esc_html__( 'Copy', 'fwm-security-shield' ) . '</button></div>';
+		echo '<p class="dev">' . esc_html__( 'For custom coded forms, check the answer in PHP:', 'fwm-security-shield' ) . '</p><code class="line">if ( ! fwm_recaptcha_verify() ) { wp_die( \'Please confirm you are not a robot.\' ); }</code></div>';
 		self::toggle( 'cap_comments', 'On the comment form (visitors who are not logged in)' );
-		echo '<p class="fwmss-note">The same keys work everywhere. Contact forms get the box above their submit button. Logged-in administrators still see it, so you can test it.</p>';
+		echo '<p class="fwmss-note">' . esc_html__( 'The same keys work everywhere. Contact forms get the box above their submit button, or where you place the shortcode.', 'fwm-security-shield' ) . '</p>';
 		echo '</div></div></div>';
 
 		echo '<div class="fwmss-pane" id="pane-lockouts" data-pane="lockouts"><div class="fwmss-box"><h2>Login lockouts</h2><p class="fwmss-intro">Each wrong password counts. When the limit is reached, that IP address is blocked, and every new block is longer.</p>';
@@ -599,7 +605,7 @@ class FWMSS_Admin {
 		self::toggle( 'geo_unknown', 'Block visitors whose country is unknown' );
 		self::toggle( 'geo_bots', 'Always allow Google, Bing and other search engine bots', 'Verified by DNS, so fake bots are not let through. Used when blocking the whole website.' );
 		echo '<p class="fwmss-note">Safety lock: settings that would block your own country cannot be saved. Locked out anyway? Add <code>define( \'FWMSS_DISABLE_FIREWALL\', true );</code> to wp-config.php.</p></div></div>';
-		echo '<div class="fwmss-box"><h2>Local country database</h2><p>' . ( $geo['installed'] ? '&#10003; Installed' . ( $geo['updated'] ? ', updated ' . esc_html( wp_date( 'M j, Y', $geo['updated'] ) ) : '' ) . '. It updates itself once a month.' : 'Not installed yet. It downloads when you turn on country blocking, or click the button.' ) . '</p>';
+		echo '<div class="fwmss-box"><h2>Local country database</h2><p>' . ( $geo['installed'] ? '&#10003; Installed' . ( $geo['updated'] ? ', updated ' . esc_html( wp_date( 'M j, Y', $geo['updated'] ) ) : '' ) . ( defined( 'FWMSS_GEO_URL' ) ? '. It updates itself once a month.' : '. It is updated with new plugin versions.' ) : 'Not installed yet. It installs when you turn on country blocking, or click the button.' ) . '</p>';
 		echo '<p class="fwmss-note">IP Geolocation by <a href="https://db-ip.com" target="_blank" rel="noopener">DB-IP</a> (free IP to Country Lite database, CC BY 4.0).</p></div></div>';
 
 		echo '<div class="fwmss-pane" id="pane-fw-rules" data-pane="fw-rules"><div class="fwmss-box"><h2>Request rules</h2>';
