@@ -58,11 +58,12 @@ jobs:
           PY
 
       - name: Attach the files to the release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/fwm-security-shield-client.zip
-            dist/fwm-security-shield.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # The .json goes last: sites read it to find the update, so the zip must be there first.
+        run: |
+          gh release upload "$GITHUB_REF_NAME" dist/fwm-security-shield-client.zip dist/fwm-security-shield-checksums.json --clobber
+          gh release upload "$GITHUB_REF_NAME" dist/fwm-security-shield.json --clobber
 
       - name: Upload to WordPress.org
         if: env.SVN_USERNAME != '' && env.SVN_PASSWORD != ''
