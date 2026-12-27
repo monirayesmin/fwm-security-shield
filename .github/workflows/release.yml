@@ -69,7 +69,7 @@ jobs:
         if: env.SVN_USERNAME != '' && env.SVN_PASSWORD != ''
         uses: 10up/action-wordpress-plugin-deploy@stable
         env:
-          SLUG: fwm-security-shield
+          SLUG: fwm-security
           VERSION: ${{ github.ref_name }}
-          BUILD_DIR: dist/wporg/fwm-security-shield
+          BUILD_DIR: dist/wporg/fwm-security
           ASSETS_DIR: .wordpress-org
