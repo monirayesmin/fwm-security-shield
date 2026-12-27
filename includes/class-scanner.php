@@ -413,7 +413,30 @@ class FWMSS_Scanner {
 				$report[ $b ][ $n ] = array_merge( array_diff_key( $f, array( 'h' => 1, 'h2' => 1 ) ), self::describe( $f ) );
 			}
 		}
+		$report['skip'] = self::skipped_groups( isset( $report['skipped'] ) ? (array) $report['skipped'] : array() );
 		return $report;
+	}
+
+	/** Skipped tables for the screen: log tables grouped by plugin, and tables that could not be checked. */
+	private static function skipped_groups( $list ) {
+		global $wpdb;
+		$logs  = array();
+		$other = array();
+		$n     = 0;
+		foreach ( $list as $s ) {
+			if ( ! preg_match( '/^(\S+) \(log or cache table/', (string) $s, $m ) ) { $other[] = (string) $s; continue; }
+			$n++;
+			$t    = 0 === strpos( $m[1], $wpdb->prefix ) ? substr( $m[1], strlen( $wpdb->prefix ) ) : $m[1];
+			$name = __( 'Other', 'fwm-security-shield' );
+			foreach ( array( 'wf' => 'Wordfence', 'litespeed_' => 'LiteSpeed Cache', 'woocommerce_' => 'WooCommerce', 'wc_' => 'WooCommerce', 'redirection_' => 'Redirection', 'wpmailsmtp_' => 'WP Mail SMTP', 'statistics_' => 'WP Statistics', 'aiowps_' => 'All-In-One Security', 'fwmss_' => 'FWM Security' ) as $p => $label ) {
+				if ( 0 === strpos( strtolower( $t ), $p ) ) { $name = $label; break; }
+			}
+			$logs[ $name ][] = $t;
+		}
+		uasort( $logs, function ( $a, $b ) { return count( $b ) - count( $a ); } );
+		$out = array();
+		foreach ( $logs as $name => $t ) { $out[] = array( $name, $t ); }
+		return array( 'n' => $n, 'logs' => $out, 'other' => $other );
 	}
 
 	/** Texts for admin.js. */
@@ -486,6 +509,21 @@ class FWMSS_Scanner {
 			'ncRead'    => __( '%1$s could not be read.', 'fwm-security-shield' ),
 			/* translators: %1$s: number of files. */
 			'ncHard'    => __( '%1$s too complex for the pattern check.', 'fwm-security-shield' ),
+			/* translators: %1$s: number of database tables. */
+			'sk1'       => __( '%1$s log or cache table skipped.', 'fwm-security-shield' ),
+			/* translators: %1$s: number of database tables. */
+			'sk'        => __( '%1$s log and cache tables skipped.', 'fwm-security-shield' ),
+			'skWhy'     => __( 'They hold no page content, so this is normal.', 'fwm-security-shield' ),
+			/* translators: %1$s: number of records. */
+			'skAi'      => __( '%1$s saved records of the Novamira AI plugin hold code as text. It never runs, so they are not reported.', 'fwm-security-shield' ),
+			'skShow'    => __( 'View list', 'fwm-security-shield' ),
+			'skHide'    => __( 'Hide list', 'fwm-security-shield' ),
+			/* translators: %1$s: table names. */
+			'skOther'   => __( 'Database tables that were not fully checked: %1$s', 'fwm-security-shield' ),
+			'sFiles'    => __( 'files scanned', 'fwm-security-shield' ),
+			'sCore'     => __( 'core files checked', 'fwm-security-shield' ),
+			'sPlugins'  => __( 'plugins checked', 'fwm-security-shield' ),
+			'sTables'   => __( 'database tables checked', 'fwm-security-shield' ),
 			'ncShow'    => __( 'Show files', 'fwm-security-shield' ),
 			'ownNo'     => __( "This plugin's own files were not checked, because the official checksums could not be loaded.", 'fwm-security-shield' ),
 			/* translators: %1$s: folder names. */
@@ -740,7 +778,7 @@ class FWMSS_Scanner {
 				continue;
 			}
 			if ( '' === $type ) { continue; }
-			$hit = self::match_file( $abs, $type, $sigs, $job, $rel );
+			$hit = self::match_file( $abs, $type, self::is_wordfence_data( $rel, $abs, $type ) ? self::sigs_for_data( $sigs ) : $sigs, $job, $rel );
 			if ( $hit ) {
 				self::add( $job, $hit[0], $rel, $hit[1], $hit[2], self::in_dirs( $rel, $code_only ) ? 'cache' : 'pattern' );
 			}
@@ -788,6 +826,18 @@ class FWMSS_Scanner {
 		return $hit;
 	}
 
+	/** Wordfence keeps its malware patterns, encoded, in wp-content/wflogs. Those files end before the data starts, so nothing in it can run. */
+	private static function is_wordfence_data( $rel, $abs, $type ) {
+		if ( 'php' !== $type || ! preg_match( '#^wp-content/wflogs/[a-z\-]+\.php$#', $rel ) ) { return false; }
+		$head = (string) file_get_contents( $abs, false, null, 0, 60 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		return 0 === strpos( $head, "<?php exit('Access denied'); __halt_compiler(); ?>" );
+	}
+
+	/** Patterns without the two that only say "this is encoded data". */
+	private static function sigs_for_data( $sigs ) {
+		return array_values( array_filter( $sigs, function ( $s ) { return ! in_array( $s[0], array( 'long-b64', 'hex-chain' ), true ); } ) );
+	}
+
 	/** Pattern check of a file's content. */
 	public static function match_code( $c, $type, $sigs, &$hard = false ) {
 		$best = null;
@@ -801,6 +851,10 @@ class FWMSS_Scanner {
 			$sev = $s[3];
 			if ( 'hex-chain' === $s[0] ) {
 				$at = self::real_hex( $c, $s[2] );
+				if ( null === $at ) { continue; }
+			} elseif ( 'php' === $type && 'fake-captcha' === $s[0] ) {
+				if ( null === $text ) { $text = self::text_spans( $c ); }
+				$at = self::real_captcha( $c, $s[2], $text );
 				if ( null === $at ) { continue; }
 			} elseif ( 'php' === $type && in_array( $s[0], self::CODE_SIGS, true ) ) {
 				if ( null === $text ) { $text = self::text_spans( $c ); }
@@ -835,6 +889,31 @@ class FWMSS_Scanner {
 		foreach ( $all[0] as $m ) {
 			$b = str_split( strtolower( $m[0] ), 4 );
 			if ( count( $b ) !== count( array_unique( $b ) ) ) { return $m[1]; }
+		}
+		return null;
+	}
+
+	/**
+	 * Position of a fake captcha that visitors can see. Security tools name the trick in two
+	 * separate texts ("verify you are human" here, "Win+R" in the next rule). That is not a page.
+	 */
+	private static function real_captcha( $c, $re, $spans ) {
+		$from = 0;
+		$copy = (bool) preg_match( '/clipboard\s*\.\s*writeText\s*\(|execCommand\s*\(\s*\\\\?[\'"]copy/i', $c );
+		while ( preg_match( $re, $c, $m, PREG_OFFSET_CAPTURE, $from ) ) {
+			$at  = $m[0][1];
+			$end = $at + strlen( $m[0][0] ) - 1;
+			$a   = null;
+			$b   = null;
+			foreach ( $spans as $s ) {
+				if ( $s[0] <= $at && $at < $s[1] ) { $a = $s; }
+				if ( $s[0] <= $end && $end < $s[1] ) { $b = $s; }
+				if ( $s[0] > $end ) { break; }
+			}
+			if ( $copy || null === $a || null === $b || $a === $b ) { return $at; }
+			$gap = substr( $c, $a[1], max( 0, $b[0] - $a[1] ) );
+			if ( ! preg_match( '/[;{}]/', $gap ) || preg_match( '/\b(echo|print|printf|return)\b|\.=|\?>/i', $gap ) ) { return $at; }
+			$from = $at + 1;
 		}
 		return null;
 	}
@@ -953,6 +1032,28 @@ class FWMSS_Scanner {
 		return null;
 	}
 
+	/**
+	 * Is this a saved record of the Novamira AI plugin? It keeps a copy of every request, code included, as plain
+	 * text that never runs. The name alone is not enough: the plugin must be active and the record complete.
+	 */
+	private static function is_ai_record( $v, $table, $col, $r ) {
+		global $wpdb;
+		if ( ! in_array( 'novamira/novamira.php', (array) get_option( 'active_plugins', array() ), true ) ) { return false; }
+		if ( $wpdb->prefix . 'novamira_journal' === $table ) {
+			return 'old_value' === $col && is_array( json_decode( $v, true ) );
+		}
+		if ( $table !== $wpdb->options || ! isset( $r['option_name'], $r['autoload'] ) || ! in_array( $r['autoload'], array( 'off', 'no', 'auto-off' ), true ) ) { return false; }
+		if ( preg_match( '/^novamira_confirmation_call_[0-9a-f]{64}$/', $r['option_name'] ) ) {
+			$j = json_decode( $v, true );
+			return is_array( $j ) && isset( $j['state'], $j['started'], $j['args'] );
+		}
+		if ( preg_match( '/^novamira_confirmation_request_([0-9a-f]{32})$/', $r['option_name'], $m ) && is_serialized( $v ) ) {
+			$j = @unserialize( trim( $v ), array( 'allowed_classes' => false ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- no objects allowed.
+			return is_array( $j ) && isset( $j['id'], $j['state'], $j['tool'], $j['arguments'] ) && $m[1] === $j['id'];
+		}
+		return false;
+	}
+
 	/** Position of code that would really run, or null. */
 	private static function running_code( $v, $strong ) {
 		$js = '#(eval\s*\(\s*(atob|String\.fromCharCode|unescape|base64_decode)|document\.write\s*\(\s*unescape|String\.fromCharCode\s*\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*\d+)#i';
@@ -1028,7 +1129,7 @@ class FWMSS_Scanner {
 				$args[] = (int) $m['from'];
 				$args[] = (int) $m['to'];
 			}
-			$sql  = 'SELECT ' . ( $m['pk'] ? '`' . esc_sql( $m['pk'] ) . '` AS id, ' : '' ) . '`' . esc_sql( $col ) . '` AS v' . ( $table === $wpdb->options ? ', option_name' : '' ) . ( $table === $wpdb->posts ? ', post_type, post_status' : '' ) . ( $table === $wpdb->postmeta ? ', meta_key' : '' ) . ' FROM `' . esc_sql( $table ) . '` WHERE ' . $where . ( $m['pk'] ? ' ORDER BY `' . esc_sql( $m['pk'] ) . '`' : '' ) . ' LIMIT ' . (int) self::PAGE . ( $m['int'] ? '' : ' OFFSET ' . (int) $m['off'] );
+			$sql  = 'SELECT ' . ( $m['pk'] ? '`' . esc_sql( $m['pk'] ) . '` AS id, ' : '' ) . '`' . esc_sql( $col ) . '` AS v' . ( $table === $wpdb->options ? ', option_name, autoload' : '' ) . ( $table === $wpdb->posts ? ', post_type, post_status' : '' ) . ( $table === $wpdb->postmeta ? ', meta_key' : '' ) . ' FROM `' . esc_sql( $table ) . '` WHERE ' . $where . ( $m['pk'] ? ' ORDER BY `' . esc_sql( $m['pk'] ) . '`' : '' ) . ' LIMIT ' . (int) self::PAGE . ( $m['int'] ? '' : ' OFFSET ' . (int) $m['off'] );
 			$rows = $wpdb->get_results( $wpdb->prepare( $sql, $args ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- built from DESCRIBE output and placeholders.
 			if ( null === $rows || '' !== $wpdb->last_error ) {
 				$job['skipped'][ $table ] = $table . ' (the server stopped a slow query, partly checked)';
@@ -1042,6 +1143,10 @@ class FWMSS_Scanner {
 				$v     = (string) $r['v'];
 				$label = $table . ( $table === $wpdb->options ? ' → ' . $r['option_name'] : ( isset( $r['id'] ) ? ' → ' . $col . ' (ID ' . $r['id'] . ( isset( $r['post_type'] ) ? ', ' . $r['post_type'] : '' ) . ')' : ' → ' . $col ) );
 				$hit   = self::match_value( $v, $table, $r );
+				if ( $hit && self::is_ai_record( $v, $table, $col, $r ) ) {
+					$job['ai_n'] = isset( $job['ai_n'] ) ? (int) $job['ai_n'] + 1 : 1;
+					continue;
+				}
 				if ( $hit ) {
 					self::add( $job, $hit[0], $label, $hit[1], $hit[2], 'database', md5( $v ), '', hash( 'sha256', $v ), isset( $r['id'] ) && $table === $wpdb->posts ? (int) $r['id'] : 0 );
 				}
@@ -1153,6 +1258,7 @@ class FWMSS_Scanner {
 			'total'    => count( $job['findings'] ),
 			'findings' => $job['findings'],
 			'skipped'  => isset( $job['skipped'] ) ? array_values( (array) $job['skipped'] ) : array(),
+			'ai_n'     => isset( $job['ai_n'] ) ? (int) $job['ai_n'] : 0,
 			'more'     => (int) $job['more'],
 			'own_ok'   => ! empty( $job['own_ok'] ),
 			'nocheck'  => (array) $job['nocheck'],
