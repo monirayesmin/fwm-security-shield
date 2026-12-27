@@ -4,7 +4,7 @@ Tags: security, malware scanner, firewall, two-factor, login
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.6.0
+Stable tag: 1.6.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -144,6 +144,12 @@ QR codes are drawn in the browser with qrcode-generator by Kazuhiko Arase (MIT l
 
 == Changelog ==
 
+= 1.6.1 =
+* Malware scan: fewer false alarms. The Wordfence rule file, saved records of the Novamira AI plugin and the warning texts of security tools are no longer reported as malware.
+* Malware scan: skipped log and cache tables now show as one short line. "View list" opens the names.
+* Deleting one copy of the plugin no longer removes the settings and two-factor login of the other copy (GitHub and WordPress.org versions).
+* A notice shows when two copies of the plugin are active. Only one of them runs.
+
 = 1.6.0 =
 * Security: closed a way to skip the two-factor step for someone who already knows the password. Please update if you use two-factor login.
 * Security: pop-up (AJAX) logins can no longer skip two-factor login.
@@ -230,6 +236,9 @@ QR codes are drawn in the browser with qrcode-generator by Kazuhiko Arase (MIT l
 * First release.
 
 == Upgrade Notice ==
+
+= 1.6.1 =
+Fewer false alarms in the malware scan and a cleaner result screen.
 
 = 1.6.0 =
 Security fix for two-factor login, fewer false alarms in the malware scan and a reCAPTCHA shortcode. Please update.
