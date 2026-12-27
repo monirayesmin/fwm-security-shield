@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the two zips into ./dist
 #   fwm-security-shield-client.zip  for client sites (GitHub updates + premium update blocking)
-#   fwm-security-shield-wporg.zip   for WordPress.org (no client-only files)
+#   fwm-security-wporg.zip   for WordPress.org (no client-only files)
 # Usage: bin/build.sh OWNER/REPO
 set -euo pipefail
 REPO="${1:?Usage: bin/build.sh OWNER/REPO}"
@@ -30,11 +30,27 @@ rm -f "$OUT/wporg/fwm-security-shield/includes/updates-all.php" "$OUT/wporg/fwm-
 mkdir -p "$OUT/wporg/fwm-security-shield/geo"
 for v in v4 v6; do gzip -dc "$ROOT/geo/dbip-$v.bin.gz" > "$OUT/wporg/fwm-security-shield/geo/dbip-$v.dat"; done
 
-# SHA-256 sums of the plugin's own files (both builds), used by the scanner to check itself.
+# WordPress.org build: its folder, main file and text domain are "fwm-security". Client sites keep the old folder, because
+# renaming it would switch the plugin off there.
+mv "$OUT/wporg/fwm-security-shield" "$OUT/wporg/fwm-security"
+mv "$OUT/wporg/fwm-security/fwm-security-shield.php" "$OUT/wporg/fwm-security/fwm-security.php"
+python3 - "$OUT/wporg/fwm-security" <<'PY'
+import os, sys
+for d, _, names in os.walk(sys.argv[1]):
+    for n in names:
+        if n.endswith((".php", ".js", ".css", ".txt")):
+            p = os.path.join(d, n)
+            s = open(p, encoding="utf-8").read()
+            t = s.replace("fwm-security-shield", "fwm-security")
+            if t != s:
+                open(p, "w", encoding="utf-8").write(t)
+PY
+
+# SHA-256 sums of the client build's own files, used by its scanner to check itself. WordPress.org makes its own list.
 python3 - "$OUT" <<'PY'
 import hashlib, json, os, re, sys
 out, files = sys.argv[1], {}
-for build in ("client", "wporg"):
+for build in ("client",):
     root = os.path.join(out, build, "fwm-security-shield")
     for d, _, names in os.walk(root):
         for n in names:
@@ -51,5 +67,5 @@ with open(os.path.join(out, "fwm-security-shield-checksums.json"), "w") as f:
 PY
 
 (cd "$OUT/client" && zip -qr "$OUT/fwm-security-shield-client.zip" fwm-security-shield)
-(cd "$OUT/wporg"  && zip -qr "$OUT/fwm-security-shield-wporg.zip"  fwm-security-shield)
-echo "Built: $OUT/fwm-security-shield-client.zip and $OUT/fwm-security-shield-wporg.zip"
+(cd "$OUT/wporg"  && zip -qr "$OUT/fwm-security-wporg.zip"  fwm-security)
+echo "Built: $OUT/fwm-security-shield-client.zip and $OUT/fwm-security-wporg.zip"
