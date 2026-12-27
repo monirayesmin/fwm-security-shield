@@ -217,35 +217,108 @@
 	function steps(active,doneAll){var order=['core','plugins','uploads','db'],ai=order.indexOf(active);box.querySelectorAll('.fwmss-steps div').forEach(function(el,i){el.classList.toggle('is-done',doneAll||i<ai);el.classList.toggle('is-run',!doneAll&&i===ai);});}
 	function stepOf(f){if(!f){return 'core';}if(/^wp-content\/uploads\//.test(f)){return 'uploads';}if(/^wp-content\//.test(f)){return 'plugins';}return 'core';}
 	function post(a,x){var fd=new FormData();fd.append('action',a);fd.append('nonce',d.nonce);Object.keys(x||{}).forEach(function(k){fd.append(k,x[k]);});return fetch(d.ajax,{method:'POST',credentials:'same-origin',body:fd}).then(function(r){return r.text().then(function(t){try{return JSON.parse(t);}catch(e){throw new Error('The server stopped this step (HTTP '+r.status+'). It may have taken too long or run out of memory.');}});});}
-	var tabOn='found';
+	var T=d.scan||{},tabOn='found',flt='all',open={},last=null;
+	function tx(k){var a=arguments;return String(T[k]||'').replace(/%(\d)\$s/g,function(m,n){return a[n]==null?'':a[n];});}
+	function when(t){return new Date(t*1000).toLocaleString();}
+	function save(k,mode){return post('fwmss_scan_ignore',{k:k,mode:mode}).then(function(j){if(!j||!j.success){throw new Error(j&&j.data&&j.data.message?j.data.message:tx('fail'));}d.report=j.data.report;});}
+	function failed(e){now.textContent='Error: '+e.message;}
+	function move(f,mode,from){
+		save(f.k,mode).then(function(){
+			last={k:f.k,mode:from==='found'?'restore':f.ig.mode,f:f,msg:tx(mode==='safe'?'toSafe':mode==='restore'?'toFound':'toIgn')};
+			delete open[f.k];flt='all';now.textContent='';show(d.report);
+			var u=rep.querySelector('.fwmss-undo button');if(u){u.focus();}
+		}).catch(failed);
+	}
+	function view(f){
+		var dl=document.createElement('dialog');dl.className='fwmss-dlg';
+		var title=f.f?tx('viewFile'):f.p?tx('viewPost'):tx('viewText');
+		dl.innerHTML='<h3>'+esc(title)+'</h3><code>'+esc(f.w)+'</code><div class="b"><p>'+esc(tx('loading'))+'</p></div><div class="r"><button type="button" class="button" data-c>'+esc(tx('close'))+'</button></div>';
+		(document.querySelector('.fwmss')||document.body).appendChild(dl);
+		dl.querySelector('[data-c]').addEventListener('click',function(){dl.close();});
+		dl.addEventListener('close',function(){dl.remove();});
+		if(dl.showModal){dl.showModal();}else{dl.setAttribute('open','');}
+		post('fwmss_scan_view',{k:f.k}).then(function(j){
+			var b=dl.querySelector('.b');
+			if(!j||!j.success){b.innerHTML='<p>'+esc(j&&j.data&&j.data.message?j.data.message:'Error')+'</p>';return;}
+			var L=j.data.lines,h='<pre>';
+			L.forEach(function(l){h+='<span'+(l[2]?' class="hit"':'')+'><i>'+l[0]+'</i>'+esc(l[1])+'</span>';});
+			h+='</pre><p class="fwmss-note">'+esc(tx('readonly'))+(L.length&&L.length<j.data.total?' '+esc(tx('lines',L[0][0],L[L.length-1][0],j.data.total)):'')+'</p>';
+			b.innerHTML=h;
+			if(/^https?:\/\//.test(j.data.edit||'')){var a=document.createElement('a');a.className='button';a.target='_blank';a.rel='noopener';a.href=j.data.edit;a.textContent=tx('edit');dl.querySelector('.r').prepend(a);}
+			var hit=b.querySelector('.hit');if(hit){var p=b.querySelector('pre');p.scrollTop=Math.max(0,hit.offsetTop-p.offsetTop-120);}
+		}).catch(function(e){dl.querySelector('.b').textContent='Error: '+e.message;});
+	}
 	function show(r){
 		ring.classList.remove('is-run');steps('',true);
-		var bad=r.total>0;ring.classList.toggle('is-bad',bad);ring.classList.toggle('is-ok',!bad);setP(100);
-		pct.textContent=bad?r.total:'\u2713';var nig=(r.ignored||[]).length;sub.textContent=bad?(r.total===1?'issue found':'issues found'):(nig?'Clean, '+nig+' ignored':'No known malware found');
-		var dt=new Date(r.time*1000).toLocaleString();
-		var h='<div class="fwmss-rep-h"><div><h3 class="'+(bad?'bad':'ok')+'">'+(bad?'\u26A0 '+r.total+' issue(s) found, '+r.critical+' critical':'\u2713 Your site is clean')+'</h3><p class="fwmss-note">Scanned '+esc(dt)+' · took '+Math.max(1,Math.round(r.took/60))+' min</p></div><a class="button" href="'+esc(d.dl)+'">Download report</a></div>';
+		var lists={found:r.findings||[],safe:r.safe||[],ign:r.ignored||[]},n=lists.found.length,crit=r.critical,bad=n>0,warn=bad&&!crit;
+		ring.classList.toggle('is-bad',bad&&!warn);ring.classList.toggle('is-warn',warn);ring.classList.toggle('is-ok',!bad);setP(100);
+		pct.textContent=bad?n:'\u2713';sub.textContent=bad?(warn?tx('review'):tx(n===1?'issue1':'issues')):tx('clean');
+		var head=bad?(warn?tx(n===1?'hWarn1':'hWarn',n):'\u26A0 '+tx(n===1?'hBad1':'hBad',n,crit)):'\u2713 '+tx('hClean');
+		var h='<div class="fwmss-rep-h"><div><h3 class="'+(warn?'warn':bad?'bad':'ok')+'">'+esc(head)+'</h3><p class="fwmss-note">Scanned '+esc(when(r.time))+' · took '+Math.max(1,Math.round(r.took/60))+' min</p></div><a class="button" href="'+esc(d.dl)+'">Download report</a></div>';
 		h+='<div class="fwmss-sum"><div><b>'+r.files+'</b>files scanned</div><div><b>'+(r.core_ok?r.core_n:'n/a')+'</b>core files checked</div><div><b>'+r.official+' + '+r.premium+'</b>wp.org + other plugins</div><div><b>'+r.tables+'</b>database tables</div></div>';
 		if(!r.core_ok){h+='<p class="fwmss-note">Official core checksums could not be loaded, so core files were checked with patterns only.</p>';}
-		var ig=r.ignored||[],fl=r.findings||[];
 		if((r.skipped||[]).length){h+='<p class="fwmss-note">Skipped database tables: '+r.skipped.map(esc).join(', ')+'.</p>';}
-		h+='<div class="fwmss-rtabs"><button type="button" data-t="found" class="'+(tabOn==='found'?'on':'')+'">Results Found ('+fl.length+')</button><button type="button" data-t="ign" class="'+(tabOn==='ign'?'on':'')+'">Ignored Results ('+ig.length+')</button></div><div class="fwmss-rlist" style="padding-top:10px">';
-		var list=tabOn==='found'?fl:ig;
-		if(!list.length){h+='<p class="fwmss-note">'+(tabOn==='found'?'No new issues have been found.':'Nothing is ignored.')+'</p>';}
-		list.forEach(function(f){var g=f.ig;h+='<div class="fwmss-find"><span class="lv '+(g?'ignored':esc(f.s))+'">'+(g?'IGNORED':(f.s==='critical'?'CRITICAL':'SUSPICIOUS'))+'</span><div style="flex:1;min-width:0"><code>'+esc(f.w)+'</code><p>'+esc(f.m)+'</p>'+(f.x?'<pre>'+esc(f.x)+'</pre>':'')+(g?'<p class="ign-by">'+(g.mode==='always'?'Always ignored':'Ignored until it changes')+' · by '+esc(g.by)+' · '+esc(new Date(g.t*1000).toLocaleString())+'</p>':'')+'</div><div class="fwmss-ign">'+(g?'<button type="button" class="button" data-k="'+esc(f.k)+'" data-m="restore">Restore</button>':'<button type="button" class="button" data-k="'+esc(f.k)+'" data-m="change">Ignore until it changes</button><button type="button" class="button" data-k="'+esc(f.k)+'" data-m="always">Always ignore</button>')+'</div></div>';});
+		h+='<div class="fwmss-rtabs">';
+		[['found','found'],['safe','safe'],['ign','ignored']].forEach(function(t){h+='<button type="button" data-t="'+t[0]+'" class="'+(tabOn===t[0]?'on':'')+'">'+esc(tx(t[1]))+' ('+lists[t[0]].length+')</button>';});
+		h+='</div><div class="fwmss-rlist" style="padding-top:10px">';
+		if(last){h+='<div class="fwmss-undo" role="status"><span>'+esc(last.msg)+'</span><button type="button" class="button">'+esc(tx('undo'))+'</button></div>';}
+		if(tabOn==='found'){
+			var c=r.nocheck_n||{},big=+c.big||0,rd=+c.read||0,hard=+c.hard||0,nc=big+rd+hard,notes='';
+			if(nc){notes+='<p><b>'+esc(tx(nc===1?'nc1':'nc',nc))+'</b> '+esc([big?tx('ncBig',big):'',rd?tx('ncRead',rd):'',hard?tx('ncHard',hard):''].filter(Boolean).join(' '))+'</p><details><summary>'+esc(tx('ncShow'))+'</summary><ul>'+(r.nocheck||[]).map(function(f){return '<li><code>'+esc(f.w)+'</code></li>';}).join('')+'</ul></details>';}
+			if(r.own_ok===false){notes+='<p>'+esc(tx('ownNo'))+'</p>';}
+			if((r.partly||[]).length){notes+='<p>'+esc(tx('partly',r.partly.join(', ')))+'</p>';}
+			if(+r.more){notes+='<p>'+esc(tx('more',r.more))+'</p>';}
+			if(notes){h+='<div class="fwmss-nc">'+notes+'</div>';}
+			if(n){h+='<div class="fwmss-filter">'+[['all',n],['critical',crit],['suspicious',n-crit]].map(function(x){return '<button type="button" data-f="'+x[0]+'" aria-pressed="'+(flt===x[0])+'" class="'+(flt===x[0]?'on':'')+'">'+esc(tx(x[0]))+' ('+x[1]+')</button>';}).join('')+'</div>';}
+		}
+		if(!lists[tabOn].length){h+='<p class="fwmss-note">'+esc(tx({found:'none',safe:'noSafe',ign:'noIgn'}[tabOn]))+'</p>';}
+		lists[tabOn].forEach(function(f,i){
+			if(tabOn==='found'&&flt!=='all'&&f.s!==flt){return;}
+			var g=f.ig,o=!!open[f.k],lv=g?(g.mode==='safe'?['safe',tx('bSafe')]:['ignored',tx('bIgnored')]):[f.s==='critical'?'critical':'suspicious',tx(f.s==='critical'?'critical':'suspicious').toUpperCase()];
+			function b(l,mode,cls){return '<button type="button" class="button'+(cls||'')+'" data-i="'+i+'" data-m="'+mode+'">'+esc(l)+'</button>';}
+			function row(k,v){return v?'<p><b>'+esc(tx(k))+':</b> '+esc(v)+'</p>':'';}
+			h+='<div class="fwmss-find'+(o?' is-open':'')+'"><button type="button" class="fwmss-sumrow" aria-expanded="'+o+'" data-o="'+i+'"><span class="lv '+lv[0]+'">'+esc(lv[1])+'</span><span class="tx"><strong>'+esc(f.t||f.m)+'</strong><code>'+esc(f.w)+'</code></span><span class="dt">'+esc(tx('foundOn',when(r.time)))+'</span><i class="ch"></i></button>';
+			if(o){
+				h+='<div class="fwmss-det">'+row(f.f?'filename':'location',f.f||f.w)+row('type',f.ty)+row('what',f.m)+row('details',f.de)+(f.x?'<p><b>'+esc(tx(f.a?'email':'matched'))+':</b></p><pre>'+esc(f.x)+'</pre>':'');
+				if(g){h+='<p class="ign-by">'+esc(f.a&&g.mode==='safe'?tx('byAdmin'):tx({safe:'bySafe',always:'byAlways',change:'byChange'}[g.mode]))+' · '+esc(tx('by',g.by))+' · '+esc(when(g.t))+'</p>';}
+				h+='<div class="fwmss-acts">';
+				if(g){h+=b(tx('back'),'restore');}
+				else if(f.a){h+=b(tx('iKnow'),'safe',' button-primary');}
+				else{h+='<button type="button" class="button" data-v="'+i+'">'+esc(tx(f.f?'viewFile':f.p?'viewPost':'viewText'))+'</button><a class="button'+(f.s==='critical'?' button-primary':'')+'" target="_blank" rel="noopener" href="'+esc(d.help)+'">'+esc(tx('fix'))+'</a><span class="sp"></span>'+b(tx('itsSafe'),'safe',' is-safe')+b(tx('always'),'always');}
+				h+='</div></div>';
+			}
+			h+='</div>';
+		});
 		h+='</div>';
-		h+='<div class="fwmss-help"><p><strong>'+(bad?'Need help removing this malware?':'Want a full manual check?')+'</strong> This scanner only reports. Fix the items manually, then scan again. For a full manual scan and cleanup by experts, contact Fix WP Malware.</p><a class="button button-primary" target="_blank" rel="noopener" href="'+esc(d.help)+'">Get a full scan</a></div>';
-		rep.innerHTML=h;go.textContent='Scan again';go.disabled=false;now.textContent='';
-		rep.querySelectorAll('.fwmss-rtabs button').forEach(function(b){b.addEventListener('click',function(){tabOn=b.getAttribute('data-t');show(r);});});
-		rep.querySelectorAll('.fwmss-ign button').forEach(function(b){b.addEventListener('click',function(){b.disabled=true;post('fwmss_scan_ignore',{k:b.getAttribute('data-k'),mode:b.getAttribute('data-m')}).then(function(j){if(!j||!j.success){throw new Error(j&&j.data&&j.data.message?j.data.message:'Could not save.');}d.report=j.data.report;show(j.data.report);}).catch(function(e){b.disabled=false;now.textContent='Error: '+e.message;});});});
+		h+='<div class="fwmss-help"><p><strong>'+esc(tx(bad?'helpBad':'helpOk'))+'</strong> '+esc(tx(bad?'helpBad2':'helpOk2'))+'</p><a class="button button-primary" target="_blank" rel="noopener" href="'+esc(d.help)+'">'+esc(tx('helpBtn'))+'</a></div>';
+		rep.innerHTML=h;go.textContent='Scan again';go.disabled=false;
+		function on(sel,fn){rep.querySelectorAll(sel).forEach(function(b){b.addEventListener('click',function(){fn(b);});});}
+		on('[data-t]',function(b){tabOn=b.getAttribute('data-t');last=null;show(r);});
+		on('[data-f]',function(b){flt=b.getAttribute('data-f');show(r);});
+		on('[data-o]',function(b){var k=lists[tabOn][b.getAttribute('data-o')].k;if(open[k]){delete open[k];}else{open[k]=1;}show(r);var x=rep.querySelector('[data-o="'+b.getAttribute('data-o')+'"]');if(x){x.focus();}});
+		on('[data-m]',function(b){b.disabled=true;move(lists[tabOn][b.getAttribute('data-i')],b.getAttribute('data-m'),tabOn);});
+		on('[data-v]',function(b){view(lists[tabOn][b.getAttribute('data-v')]);});
+		on('.fwmss-undo button',function(b){b.disabled=true;save(last.k,last.mode).then(function(){last=null;show(d.report);}).catch(failed);});
 	}
 	function loop(){post('fwmss_scan_step').then(function(j){
 		if(!j||!j.success){throw new Error(j&&j.data&&j.data.message?j.data.message:'Scan stopped.');}
-		var r=j.data;if(r.done){show(r.report);return;}
+		var r=j.data;if(r.done){d.report=r.report;now.textContent='';show(r.report);return;}
 		setP(r.pct);sub.textContent=r.phase==='db'?'Checking the database…':(r.pos+' / '+r.total+' files');now.textContent='Checking: '+r.now;steps(r.phase==='db'?'db':stepOf(r.now),false);loop();
 	}).catch(function(e){ring.classList.remove('is-run');now.textContent='Error: '+e.message+' Click the button to try again.';go.disabled=false;});}
 	go.addEventListener('click',function(){
-		go.disabled=true;rep.innerHTML='';ring.classList.remove('is-bad','is-ok');ring.classList.add('is-run');setP(0);sub.textContent='Preparing…';now.textContent='Listing files and loading official checksums…';steps('core',false);
+		go.disabled=true;tabOn='found';flt='all';open={};last=null;rep.innerHTML='';ring.classList.remove('is-bad','is-ok','is-warn');ring.classList.add('is-run');setP(0);sub.textContent='Preparing…';now.textContent='Listing files and loading official checksums…';steps('core',false);
 		post('fwmss_scan_start').then(function(j){if(!j||!j.success){throw new Error(j&&j.data&&j.data.message?j.data.message:'Could not start.');}loop();}).catch(function(e){ring.classList.remove('is-run');now.textContent='Error: '+e.message;go.disabled=false;});
 	});
 	if(d.report&&d.report.time){show(d.report);}
+})();
+/* Copy button of the reCAPTCHA shortcode */
+(function(){
+	var b=document.getElementById('fwmss-copy');if(!b){return;}
+	var label=b.textContent;
+	b.addEventListener('click',function(){
+		var text=b.getAttribute('data-copy');
+		function done(){b.textContent=b.getAttribute('data-done');setTimeout(function(){b.textContent=label;},2000);}
+		function old(){var i=document.createElement('textarea');i.value=text;i.style.position='fixed';i.style.opacity='0';document.body.appendChild(i);i.select();try{if(document.execCommand('copy')){done();}}catch(e){}i.remove();b.focus();}
+		if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(text).then(done,old);}else{old();}
+	});
 })();

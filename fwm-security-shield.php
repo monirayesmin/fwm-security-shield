@@ -3,7 +3,7 @@
  * Plugin Name:       FWM Security – Malware Scanner, Login Protection & 2FA
  * Plugin URI:        https://fixwpmalware.com/fwm-security/
  * Description:       Free WordPress security plugin: malware scanner, firewall with country blocking, login protection, two-factor login, reCAPTCHA, security headers, SSL fix and update control. Built by Fix WP Malware.
- * Version:           1.5.0
+ * Version:           1.6.0
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            Fix WP Malware
@@ -15,7 +15,7 @@
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
-define( 'FWMSS_VER', '1.5.0' );
+define( 'FWMSS_VER', '1.6.0' );
 define( 'FWMSS_FILE', __FILE__ );
 define( 'FWMSS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FWMSS_URL', plugin_dir_url( __FILE__ ) );
@@ -54,6 +54,7 @@ final class FWMSS {
 			'cap_lost'         => 1,
 			'cap_register'     => 1,
 			'cap_forms'        => 0,
+			'cap_elementor'    => 0, // Set only by the 1.6.0 upgrade step.
 			'cap_comments'     => 0,
 
 			// Firewall.
@@ -125,6 +126,29 @@ final class FWMSS {
 		$merged = wp_parse_args( $new, self::all() );
 		update_option( self::OPT, $merged, true );
 		self::$opts = $merged;
+	}
+
+	/**
+	 * Runs once after each update. Compares the stored version, because the activation hook
+	 * does not run on automatic updates.
+	 */
+	public static function upgrade() {
+		$from = (string) get_option( 'fwmss_version', '' );
+		if ( FWMSS_VER === $from ) { return; }
+		$saved = get_option( self::OPT, false );
+		if ( is_array( $saved ) && ( '' === $from || version_compare( $from, '1.6.0', '<' ) ) ) {
+			// Before 1.6.0 "On contact forms" also covered Elementor Pro. Keep that protection where it was on.
+			self::save( array( 'cap_elementor' => empty( $saved['cap_forms'] ) ? 0 : 1 ) );
+			// Cached pages do not have the new reCAPTCHA box yet.
+			if ( ! empty( $saved['cap_forms'] ) && ! empty( $saved['cap_enable'] ) ) { add_action( 'init', array( __CLASS__, 'purge_caches' ), 99 ); }
+		}
+		update_option( 'fwmss_version', FWMSS_VER, true );
+	}
+
+	/** Clears the page cache of common cache plugins. */
+	public static function purge_caches() {
+		require_once FWMSS_DIR . 'includes/class-admin.php';
+		FWMSS_Admin::purge();
 	}
 
 	/**
@@ -232,6 +256,7 @@ if ( is_admin() ) {
 	require_once FWMSS_DIR . 'includes/class-admin.php';
 }
 
+FWMSS::upgrade();
 FWMSS_SSL::init();
 FWMSS_Updates::init();
 FWMSS_Hardening::init();

@@ -14,6 +14,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// Data files (no program code) that only the client build loads from the public repository.
+define( 'FWMSS_SIG_URL', 'https://raw.githubusercontent.com/monirayesmin/fwm-security-shield/main/signatures/signatures.json' );
+define( 'FWMSS_GEO_URL', 'https://raw.githubusercontent.com/monirayesmin/fwm-security-shield/main/geo/' );
+
 /**
  * GitHub release updater.
  */
@@ -70,7 +74,7 @@ class FWMSS_GitHub_Updater {
 			array(
 				'timeout'     => 10,
 				'redirection' => 5,
-				'headers'     => array( 'User-Agent' => 'FWM-Security-Shield/' . FWMSS_VER . '; ' . home_url() ),
+				'user-agent'  => 'FWM-Security-Shield/' . FWMSS_VER, // Without the site address.
 			)
 		);
 		$out = array();

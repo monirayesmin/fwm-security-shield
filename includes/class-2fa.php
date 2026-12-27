@@ -40,6 +40,8 @@ class FWMSS_2FA {
 		if ( ! FWMSS::opt( 'tfa_enable' ) ) {
 			return;
 		}
+		add_action( 'set_auth_cookie', array( __CLASS__, 'remember_session' ), 10, 6 );
+		add_action( 'set_logged_in_cookie', array( __CLASS__, 'remember_session' ), 10, 6 );
 		add_action( 'wp_login', array( __CLASS__, 'intercept' ), 1, 2 );
 		add_action( 'login_form_' . self::ACTION, array( __CLASS__, 'login_step' ) );
 		add_filter( 'wp_is_application_passwords_available_for_user', array( __CLASS__, 'app_passwords' ), 10, 2 );
@@ -324,21 +326,64 @@ class FWMSS_2FA {
 	/* ------------------------------------------------------------ Login flow */
 
 	/**
+	 * Sessions that WordPress opened in this request.
+	 *
+	 * @var string[]
+	 */
+	private static $sessions = array();
+
+	/**
+	 * Note the session of every login cookie that is made in this request.
+	 *
+	 * @param string $cookie     Cookie value.
+	 * @param int    $expire     Cookie end.
+	 * @param int    $expiration Login end.
+	 * @param int    $user_id    User ID.
+	 * @param string $scheme     Cookie type.
+	 * @param string $token      Session token.
+	 */
+	public static function remember_session( $cookie, $expire, $expiration, $user_id, $scheme, $token = '' ) {
+		if ( '' !== (string) $token ) {
+			self::$sessions[] = (string) $token;
+		}
+	}
+
+	/**
+	 * Undo the login that WordPress just did. Its cookies are already part of this response, so
+	 * clearing them is not enough: the session itself must end, or the cookies would still work.
+	 *
+	 * @param int $user_id User ID.
+	 */
+	private static function undo_login( $user_id ) {
+		$manager = WP_Session_Tokens::get_instance( $user_id );
+		foreach ( array_unique( self::$sessions ) as $token ) {
+			$manager->destroy( $token );
+		}
+		self::$sessions = array();
+		wp_clear_auth_cookie();
+		wp_set_current_user( 0 );
+	}
+
+	/**
 	 * After the password is right: hold the login and ask for the code.
 	 *
 	 * @param string  $login User login.
 	 * @param WP_User $user  User.
 	 */
 	public static function intercept( $login, $user ) {
-		if ( ! ( $user instanceof WP_User ) || wp_doing_ajax() || ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST ) || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
+		if ( ! ( $user instanceof WP_User ) ) {
 			return;
 		}
 		$setup = ! self::enabled_for( $user->ID );
 		if ( $setup && ! self::required_for( $user ) ) {
 			return; // Not turned on for this user, and not required.
 		}
-		wp_clear_auth_cookie();
-		wp_set_current_user( 0 );
+		self::undo_login( $user->ID );
+
+		if ( wp_doing_ajax() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST ) ) {
+			// Pop-up and app logins cannot show the second step, so they must not skip it.
+			wp_send_json_error( array( 'message' => __( 'This account uses two-factor login. Please log in on the normal login page.', 'fwm-security-shield' ) ), 403 );
+		}
 
 		if ( ! $setup && self::paused_for( $user->ID ) ) {
 			wp_safe_redirect( add_query_arg( 'fwmss_2fa', 'paused', wp_login_url() ) );

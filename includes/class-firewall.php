@@ -11,7 +11,6 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 class FWMSS_Firewall {
 
 	const LOG     = 'fwmss_fw_log';
-	const GEO_URL = 'https://raw.githubusercontent.com/monirayesmin/fwm-security-shield/main/geo/';
 	const CRON    = 'fwmss_geo_update';
 	const GATE    = 'fwmss_geo';
 
@@ -289,7 +288,7 @@ class FWMSS_Firewall {
 		return array( 'installed' => $ok, 'updated' => (int) get_option( 'fwmss_geo_updated', 0 ) );
 	}
 
-	/** Downloads and unpacks the country files. Returns true or an error message. */
+	/** The WordPress.org build brings the country files along, the client build downloads them. Returns true or an error message. */
 	public static function download_geo() {
 		if ( ! function_exists( 'download_url' ) ) { require_once ABSPATH . 'wp-admin/includes/file.php'; }
 		$dir = self::geo_dir();
@@ -297,11 +296,18 @@ class FWMSS_Firewall {
 		if ( ! file_exists( $dir . 'index.php' ) ) { file_put_contents( $dir . 'index.php', "<?php\n// Silence.\n" ); } // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
 		if ( ! file_exists( $dir . '.htaccess' ) ) { file_put_contents( $dir . '.htaccess', "Require all denied\nDeny from all\n" ); } // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
 		foreach ( array( 'v4' => 'FWG4', 'v6' => 'FWG6' ) as $v => $magic ) {
-			$tmp = download_url( self::GEO_URL . 'dbip-' . $v . '.bin.gz', 120 );
-			if ( is_wp_error( $tmp ) ) { return 'Download failed: ' . $tmp->get_error_message(); }
-			$raw = file_get_contents( $tmp ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-			wp_delete_file( $tmp );
-			$bin = $raw ? @gzdecode( $raw ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- bad data returns false.
+			$local = FWMSS_DIR . 'geo/dbip-' . $v . '.dat';
+			if ( is_readable( $local ) ) {
+				$bin = file_get_contents( $local ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+			} elseif ( defined( 'FWMSS_GEO_URL' ) ) {
+				$tmp = download_url( FWMSS_GEO_URL . 'dbip-' . $v . '.bin.gz', 120 );
+				if ( is_wp_error( $tmp ) ) { return 'Download failed: ' . $tmp->get_error_message(); }
+				$raw = file_get_contents( $tmp ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+				wp_delete_file( $tmp );
+				$bin = $raw ? @gzdecode( $raw ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- bad data returns false.
+			} else {
+				return 'The country database is missing. Please reinstall the plugin.';
+			}
 			$rec = 'v4' === $v ? 10 : 18;
 			if ( ! $bin || substr( $bin, 0, 4 ) !== $magic ) { return 'The downloaded ' . $v . ' file is not valid.'; }
 			$n = unpack( 'N', substr( $bin, 4, 4 ) )[1];

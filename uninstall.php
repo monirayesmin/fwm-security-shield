@@ -1,6 +1,7 @@
 <?php
 if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) { exit; }
 delete_option( 'fwmss_settings' );
+delete_option( 'fwmss_version' );
 delete_option( 'fwmss_lock_log' );
 delete_option( 'fwmss_active_locks' );
 delete_option( 'fwmss_htaccess_headers' );
@@ -16,8 +17,8 @@ $fwmss_up = wp_upload_dir( null, false );
 foreach ( array( 'fwmss-geo', 'fwmss-scan' ) as $fwmss_dir ) {
 	$fwmss_path = trailingslashit( $fwmss_up['basedir'] ) . $fwmss_dir;
 	if ( is_dir( $fwmss_path ) ) {
-		foreach ( (array) glob( $fwmss_path . '/{,.}[!.,!..]*', GLOB_BRACE ) as $fwmss_file ) {
-			if ( is_file( $fwmss_file ) ) { wp_delete_file( $fwmss_file ); }
+		foreach ( (array) scandir( $fwmss_path ) as $fwmss_file ) {
+			if ( is_file( $fwmss_path . '/' . $fwmss_file ) ) { wp_delete_file( $fwmss_path . '/' . $fwmss_file ); }
 		}
 		@rmdir( $fwmss_path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
 	}
