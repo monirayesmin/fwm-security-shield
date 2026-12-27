@@ -4,7 +4,7 @@
  * Google Authenticator, Microsoft Authenticator, Authy, 2FAS and others.
  * Everything runs on this site. No outside service is used.
  *
- * @package FWM_Security_Shield
+ * @package FWM_Security
  */
 
 if ( ! defined( 'ABSPATH' ) ) {

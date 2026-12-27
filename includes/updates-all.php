@@ -3,7 +3,7 @@
  * Client build only: also hide updates of blocked premium plugins that use their own
  * updater (for example Elementor Pro). Not included in the WordPress.org version.
  *
- * @package FWM_Security_Shield
+ * @package FWM_Security
  */
 
 if ( ! defined( 'ABSPATH' ) ) {

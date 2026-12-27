@@ -2,7 +2,7 @@
 /**
  * ISO 3166-1 country names (from pycountry).
  *
- * @package FWM_Security_Shield
+ * @package FWM_Security
  */
 
 if ( ! defined( 'ABSPATH' ) ) {

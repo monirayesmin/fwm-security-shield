@@ -2,7 +2,7 @@
 /**
  * SSL & HTTPS: one-click fix, HTTPS redirect, mixed content fixer and database URL replace.
  *
- * @package FWM_Security_Shield
+ * @package FWM_Security
  */
 
 if ( ! defined( 'ABSPATH' ) ) {

@@ -3,7 +3,7 @@
  * Update control: block or allow updates for WordPress core, each plugin and each theme.
  * A blocked item does not show an update in WordPress and is never auto-updated.
  *
- * @package FWM_Security_Shield
+ * @package FWM_Security
  */
 
 if ( ! defined( 'ABSPATH' ) ) {

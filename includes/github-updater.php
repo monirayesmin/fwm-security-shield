@@ -7,7 +7,7 @@
  * build, and WordPress then asks this file for updates instead of WordPress.org.
  * Not included in the WordPress.org version.
  *
- * @package FWM_Security_Shield
+ * @package FWM_Security
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -17,6 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // Data files (no program code) that only the client build loads from the public repository.
 define( 'FWMSS_SIG_URL', 'https://raw.githubusercontent.com/monirayesmin/fwm-security-shield/main/signatures/signatures.json' );
 define( 'FWMSS_GEO_URL', 'https://raw.githubusercontent.com/monirayesmin/fwm-security-shield/main/geo/' );
+define( 'FWMSS_OWN_URL', 'https://github.com/monirayesmin/fwm-security-shield/releases/download/v%s/fwm-security-shield-checksums.json' );
 
 /**
  * GitHub release updater.
@@ -74,7 +75,7 @@ class FWMSS_GitHub_Updater {
 			array(
 				'timeout'     => 10,
 				'redirection' => 5,
-				'user-agent'  => 'FWM-Security-Shield/' . FWMSS_VER, // Without the site address.
+				'user-agent'  => 'FWM-Security/' . FWMSS_VER, // Without the site address.
 			)
 		);
 		$out = array();

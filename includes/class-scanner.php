@@ -20,7 +20,6 @@ class FWMSS_Scanner {
 	const CHUNK   = 5000;
 	const PAGE    = 200;
 	const MAX_SIZE = 3145728; // 3 MB. Larger code files are listed as "not checked".
-	const OWN_URL = 'https://github.com/monirayesmin/fwm-security-shield/releases/download/v%s/fwm-security-shield-checksums.json';
 	const PHP_EXT = array( 'php', 'phtml', 'pht', 'php3', 'php4', 'php5', 'php7', 'php8', 'phar', 'inc' );
 
 	public static function init() {
@@ -83,7 +82,7 @@ class FWMSS_Scanner {
 		$remote = get_transient( 'fwmss_remote_sigs' );
 		if ( false === $remote ) {
 			$remote = array();
-			$r      = wp_remote_get( FWMSS_SIG_URL, array( 'timeout' => 8, 'user-agent' => 'FWM-Security-Shield/' . FWMSS_VER ) );
+			$r      = wp_remote_get( FWMSS_SIG_URL, array( 'timeout' => 8, 'user-agent' => 'FWM-Security/' . FWMSS_VER ) );
 			if ( ! is_wp_error( $r ) && 200 === wp_remote_retrieve_response_code( $r ) ) {
 				$j = json_decode( wp_remote_retrieve_body( $r ), true );
 				if ( is_array( $j ) && isset( $j['signatures'] ) && is_array( $j['signatures'] ) ) {
@@ -121,7 +120,7 @@ class FWMSS_Scanner {
 		$out = array( 'sums' => array(), 'official' => array(), 'premium' => array() );
 		foreach ( get_plugins() as $file => $p ) {
 			$slug = dirname( $file );
-			if ( '.' === $slug || empty( $p['Version'] ) || 'fwm-security-shield' === $slug ) { continue; }
+			if ( '.' === $slug || empty( $p['Version'] ) || basename( FWMSS_DIR ) === $slug ) { continue; }
 			$r = wp_remote_get( 'https://downloads.wordpress.org/plugin-checksums/' . rawurlencode( $slug ) . '/' . rawurlencode( $p['Version'] ) . '.json', array( 'timeout' => 15 ) );
 			$j = ( ! is_wp_error( $r ) && 200 === wp_remote_retrieve_response_code( $r ) ) ? json_decode( wp_remote_retrieve_body( $r ), true ) : null;
 			if ( empty( $j['files'] ) ) { $out['premium'][] = $slug; continue; }
@@ -134,12 +133,22 @@ class FWMSS_Scanner {
 		return $out;
 	}
 
-	/** SHA-256 sums of this plugin's own release files, from GitHub. Empty when they cannot be loaded. */
+	/** SHA-256 sums of this plugin's own release files: from GitHub (client build) or WordPress.org. Empty when they cannot be loaded. */
 	private static function own_sums() {
-		$r = wp_remote_get( sprintf( self::OWN_URL, rawurlencode( FWMSS_VER ) ), array( 'timeout' => 15, 'user-agent' => 'FWM-Security-Shield/' . FWMSS_VER ) ); // Without the site address.
+		if ( defined( 'FWMSS_OWN_URL' ) ) {
+			$url = sprintf( FWMSS_OWN_URL, rawurlencode( FWMSS_VER ) );
+		} else {
+			$url = 'https://downloads.wordpress.org/plugin-checksums/' . rawurlencode( basename( FWMSS_DIR ) ) . '/' . rawurlencode( FWMSS_VER ) . '.json';
+		}
+		$r = wp_remote_get( $url, array( 'timeout' => 15, 'user-agent' => 'FWM-Security/' . FWMSS_VER ) ); // Without the site address.
 		if ( is_wp_error( $r ) || 200 !== (int) wp_remote_retrieve_response_code( $r ) ) { return array(); }
 		$j = json_decode( wp_remote_retrieve_body( $r ), true );
-		return isset( $j['version'], $j['files'] ) && FWMSS_VER === $j['version'] && is_array( $j['files'] ) ? $j['files'] : array();
+		if ( ! isset( $j['version'], $j['files'] ) || FWMSS_VER !== $j['version'] || ! is_array( $j['files'] ) ) { return array(); }
+		$out = array();
+		foreach ( $j['files'] as $f => $h ) {
+			$out[ $f ] = is_array( $h ) && isset( $h['sha256'] ) ? (array) $h['sha256'] : (array) $h;
+		}
+		return $out;
 	}
 
 	/* ---------------------------------------------------------- start */
@@ -656,7 +665,7 @@ class FWMSS_Scanner {
 				continue;
 			}
 
-			// 0. This plugin itself: compared with its GitHub release, never with patterns (it holds the patterns).
+			// 0. This plugin itself: compared with its official release, never with patterns (it holds the patterns).
 			if ( 0 === strpos( $rel, $own_dir ) ) {
 				if ( $own && ( $isphp || 'js' === $ext ) ) {
 					$of = substr( $rel, strlen( $own_dir ) );

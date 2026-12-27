@@ -4,7 +4,7 @@
  * Our block is always placed at the top of the file, so the HTTPS redirect
  * runs before the WordPress rewrite rules.
  *
- * @package FWM_Security_Shield
+ * @package FWM_Security
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * .htaccess helper.
  */
 class FWMSS_Htaccess {
-	const MARKER = 'FWM Security Shield';
+	const MARKER = 'FWM Security';
 
 	/**
 	 * Direct filesystem access, or null when WordPress cannot write files directly.
@@ -183,7 +183,8 @@ class FWMSS_Htaccess {
 	 */
 	private static function strip_text( $text ) {
 		$q = preg_quote( self::MARKER, '/' );
-		$n = preg_replace( '/# BEGIN ' . $q . '.*?# END ' . $q . '[ \t]*\R?/s', '', $text );
+		// Versions up to 1.6.0 wrote "FWM Security Shield" in the marker lines.
+		$n = preg_replace( '/# BEGIN ' . $q . '(?: Shield)?[ \t]*\R.*?# END ' . $q . '(?: Shield)?[ \t]*(?:\R|$)/s', '', $text );
 		return null === $n ? $text : $n;
 	}
 
@@ -202,7 +203,7 @@ class FWMSS_Htaccess {
 		$old = $fs->exists( $file ) ? (string) $fs->get_contents( $file ) : '';
 		$new = ltrim( self::strip_text( $old ) );
 		if ( $lines ) {
-			$block = '# BEGIN ' . self::MARKER . "\n# Managed by the FWM Security Shield plugin. Change these in the plugin settings.\n" . implode( "\n", $lines ) . "\n# END " . self::MARKER . "\n";
+			$block = '# BEGIN ' . self::MARKER . "\n# Managed by the FWM Security plugin. Change these in the plugin settings.\n" . implode( "\n", $lines ) . "\n# END " . self::MARKER . "\n";
 			$new   = $block . ( '' !== $new ? "\n" . $new : '' );
 		}
 		if ( $new === $old ) {
