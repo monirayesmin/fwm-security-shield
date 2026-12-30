@@ -64,6 +64,53 @@ class FWMSS_Updates {
 	}
 
 	/**
+	 * Items with WordPress's own auto-update switched on. Null when this user or site cannot change it.
+	 *
+	 * @return array{core:?array,plugins:?array,themes:?array}
+	 */
+	public static function auto_get() {
+		require_once ABSPATH . 'wp-admin/includes/update.php';
+		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+		$up  = new WP_Automatic_Updater();
+		$off = $up->is_disabled();
+		$out = array( 'core' => null, 'plugins' => null, 'themes' => null );
+		if ( ! $off && ! defined( 'WP_AUTO_UPDATE_CORE' ) && current_user_can( 'update_core' ) ) {
+			$out['core'] = 'enabled' === get_site_option( 'auto_update_core_major', 'unset' ) ? array( 'core' ) : array();
+		}
+		foreach ( array( 'plugin', 'theme' ) as $type ) {
+			if ( ! $off && current_user_can( 'update_' . $type . 's' ) && wp_is_auto_update_enabled_for_type( $type ) ) {
+				$out[ $type . 's' ] = array_values( array_filter( (array) get_site_option( 'auto_update_' . $type . 's', array() ), 'is_string' ) );
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Save the auto-update buttons in WordPress's own settings. Blocked items keep their earlier choice.
+	 *
+	 * @param array $post Posted buttons: type => md5 of the item => 1.
+	 * @param array $o    New block settings.
+	 */
+	public static function auto_save( array $post, array $o ) {
+		$now = self::auto_get();
+		if ( null !== $now['core'] && ! $o['core'] ) {
+			$want = ! empty( $post['core'][ md5( 'core' ) ] );
+			if ( $want !== (bool) $now['core'] ) { update_site_option( 'auto_update_core_major', $want ? 'enabled' : 'disabled' ); }
+		}
+		foreach ( array( 'plugins' => array_keys( get_plugins() ), 'themes' => array_map( 'strval', array_keys( wp_get_themes() ) ) ) as $type => $items ) {
+			if ( null === $now[ $type ] || $o[ 'all_' . $type ] ) { continue; }
+			$list = $now[ $type ];
+			foreach ( $items as $item ) {
+				if ( ! empty( $o[ $type ][ $item ] ) ) { continue; }
+				$list = array_diff( $list, array( $item ) );
+				if ( ! empty( $post[ $type ][ md5( $item ) ] ) ) { $list[] = $item; }
+			}
+			$list = array_values( array_unique( $list ) );
+			if ( array_diff( $list, $now[ $type ] ) || array_diff( $now[ $type ], $list ) ) { update_site_option( 'auto_update_' . $type, $list ); }
+		}
+	}
+
+	/**
 	 * Is updating this plugin blocked?
 	 *
 	 * @param string $file Plugin file, e.g. akismet/akismet.php.

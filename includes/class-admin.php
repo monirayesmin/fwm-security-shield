@@ -27,7 +27,7 @@ class FWMSS_Admin {
 				'hdr_referrer' => 'bool', 'hdr_permissions' => 'bool', 'hdr_poweredby' => 'bool', 'hdr_mode' => 'mode',
 			),
 			'login'     => array(
-				'login_url_enable' => 'bool', 'login_slug' => 'slug', 'login_block' => 'block',
+				'login_url_enable' => 'bool', 'login_slug' => 'slug', 'login_block' => 'block', 'login_page' => 'int',
 				'cap_enable' => 'bool', 'cap_site' => 'key', 'cap_secret' => 'key', 'cap_login' => 'bool', 'cap_lost' => 'bool', 'cap_register' => 'bool', 'cap_forms' => 'bool', 'cap_comments' => 'bool',
 				'lim_enable' => 'bool', 'lim_t1_attempts' => 'int', 'lim_t1_minutes' => 'int', 'lim_t2_attempts' => 'int', 'lim_t2_minutes' => 'int',
 				'lim_t3_attempts' => 'int', 'lim_t3_minutes' => 'int', 'lim_reset_hours' => 'int', 'lim_generic' => 'bool', 'lim_notify' => 'bool',
@@ -151,7 +151,7 @@ class FWMSS_Admin {
 		if ( 'quick' === $action ) {
 			// Recommended settings in one click (login URL stays as it is).
 			$d = FWMSS::defaults();
-			$keep = array( 'login_url_enable', 'login_slug', 'login_block', 'cap_enable', 'cap_site', 'cap_secret', 'cap_elementor', 'lim_whitelist', 'lim_ip_source', 'ssl_redirect', 'ssl_mixed', 'ssl_proxy' );
+			$keep = array( 'login_url_enable', 'login_slug', 'login_block', 'login_page', 'cap_enable', 'cap_site', 'cap_secret', 'cap_elementor', 'lim_whitelist', 'lim_ip_source', 'ssl_redirect', 'ssl_mixed', 'ssl_proxy' );
 			$new = array();
 			foreach ( $d as $k => $v ) { if ( ! in_array( $k, $keep, true ) ) { $new[ $k ] = $v; } }
 			FWMSS::save( $new );
@@ -176,7 +176,7 @@ class FWMSS_Admin {
 				case 'text':  $new[ $key ] = sanitize_textarea_field( (string) $raw ); break;
 				case 'key':   $new[ $key ] = preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) $raw ); break;
 				case 'mode':  $new[ $key ] = in_array( $raw, array( 'auto', 'php' ), true ) ? $raw : 'auto'; break;
-				case 'block': $new[ $key ] = 'home' === $raw ? 'home' : '404'; break;
+				case 'block': $new[ $key ] = in_array( $raw, array( 'page', 'home' ), true ) ? $raw : '404'; break;
 				case 'roles':
 					$valid       = array_keys( wp_roles()->get_names() );
 					$new[ $key ] = implode( ',', array_intersect( array_map( 'sanitize_key', (array) $raw ), $valid ) );
@@ -226,6 +226,11 @@ class FWMSS_Admin {
 				elseif ( get_page_by_path( $slug, OBJECT, array( 'page', 'post' ) ) ) { $errs[] = 'A page or post already uses "' . $slug . '". Please choose another login address.'; }
 				if ( $errs ) { $new['login_url_enable'] = 0; }
 			}
+			if ( 'page' === $new['login_block'] && ( 'page' !== get_post_type( $new['login_page'] ) || 'publish' !== get_post_status( $new['login_page'] ) ) ) {
+				$errs[] = __( 'Please choose a published page for blocked visitors. Until then they see the 404 page.', 'fwm-security-shield' );
+				$new['login_block'] = '404';
+				$new['login_page']  = 0;
+			}
 			if ( $new['cap_enable'] && ( '' === $new['cap_site'] || '' === $new['cap_secret'] ) ) {
 				$errs[] = 'reCAPTCHA needs both the Site key and the Secret key. It stays off until both are added.';
 				$new['cap_enable'] = 0;
@@ -264,6 +269,10 @@ class FWMSS_Admin {
 		if ( 'firewall' === $tab ) { FWMSS_Firewall::sync_cache_cookie( $new['fw_enable'] && $new['geo_enable'] && 'site' === $new['geo_scope'] ); }
 		$notes = FWMSS_Htaccess::write();
 		self::purge();
+		if ( 'login' === $tab ) {
+			FWMSS_Login_URL::reset_404();
+			if ( FWMSS_Login_URL::active() && 'home' !== $new['login_block'] ) { FWMSS_Login_URL::queue_404(); }
+		}
 
 		// Email the new login address so the owner cannot lose it.
 		if ( 'login' === $tab && $new['login_url_enable'] && ( ! $old['login_url_enable'] || $old['login_slug'] !== $new['login_slug'] ) ) {
@@ -307,7 +316,27 @@ class FWMSS_Admin {
 				$o['themes'][ $slug ] = 1;
 			}
 		}
+		$post_a = isset( $_POST['upd_auto'] ) && is_array( $_POST['upd_auto'] ) ? map_deep( wp_unslash( $_POST['upd_auto'] ), 'sanitize_key' ) : array(); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in handle().
+		FWMSS_Updates::auto_save( $post_a, $o );
 		FWMSS_Updates::save( $o );
+	}
+
+	/**
+	 * Auto-update button. Empty when this site does not allow the choice.
+	 *
+	 * @param string     $type    core, plugins or themes.
+	 * @param string     $item    Plugin file or theme folder.
+	 * @param string     $name    Name for screen readers.
+	 * @param array|null $on      Items with auto-update on.
+	 * @param bool       $blocked Updates are blocked.
+	 * @return string
+	 */
+	private static function auto_btn( $type, $item, $name, $on, $blocked ) {
+		if ( null === $on ) { return ''; }
+		/* translators: %s: plugin or theme name. */
+		$label = sprintf( __( 'Auto-update %s', 'fwm-security-shield' ), wp_strip_all_tags( (string) $name ) );
+		$field = 'upd_auto[' . $type . '][' . md5( $item ) . ']';
+		return '<label class="fwmss-auto' . ( $blocked ? ' is-locked' : '' ) . '"><input type="checkbox" name="' . esc_attr( $field ) . '" value="1" aria-label="' . esc_attr( $label ) . '"' . checked( in_array( $item, $on, true ), true, false ) . '><span>' . esc_html__( 'Auto-update:', 'fwm-security-shield' ) . ' <b class="is-yes">' . esc_html__( 'On', 'fwm-security-shield' ) . '</b><b class="is-no">' . esc_html__( 'Off', 'fwm-security-shield' ) . '</b></span></label>';
 	}
 
 	/**
@@ -349,8 +378,9 @@ class FWMSS_Admin {
 		$avail = FWMSS_Updates::available();
 		$kses  = array(
 			'span'  => array( 'class' => true ),
-			'input' => array( 'type' => true, 'id' => true, 'name' => true, 'value' => true, 'checked' => true ),
-			'label' => array( 'for' => true ),
+			'input' => array( 'type' => true, 'id' => true, 'name' => true, 'value' => true, 'checked' => true, 'aria-label' => true ),
+			'label' => array( 'for' => true, 'class' => true ),
+			'b'     => array( 'class' => true ),
 		);
 		$status = function ( $new ) {
 			return '' !== $new ? '<span class="fwmss-upd-new">Update available: ' . esc_html( $new ) . '</span>' : '<span class="fwmss-note">Up to date</span>';
@@ -359,11 +389,12 @@ class FWMSS_Admin {
 		echo '<form method="post" class="fwmss-form">';
 		wp_nonce_field( 'fwmss_save', 'fwmss_nonce' );
 		echo '<input type="hidden" name="fwmss_action" value="updates"><input type="hidden" name="fwmss_tab" value="updates">';
-		echo '<div class="fwmss-box"><h2>Update control</h2><p class="fwmss-intro">Block updates for anything you do not want changed, for example a customized theme or a plugin that breaks after updating. A blocked item does not show an update in WordPress and is never updated automatically. Set it back to Allowed to see and install updates again.</p></div>';
+		echo '<div class="fwmss-box"><h2>Update control</h2><p class="fwmss-intro">Block updates for anything you do not want changed, for example a customized theme or a plugin that breaks after updating. A blocked item does not show an update in WordPress and is never updated automatically. Set it back to Allowed to see and install updates again.</p><p class="fwmss-intro">' . esc_html__( 'Turn on auto-update to let WordPress install new versions by itself. This is the same setting as on the Plugins, Themes and Updates screens.', 'fwm-security-shield' ) . '</p></div>';
+		$auto = FWMSS_Updates::auto_get();
 
 		self::subnav( array( 'upd-core' => 'WordPress core', 'upd-plugins' => 'Plugins', 'upd-themes' => 'Themes' ) );
-		echo '<div class="fwmss-pane" id="pane-upd-core" data-pane="upd-core"><div class="fwmss-box"><h2>WordPress core</h2><table class="fwmss-upd"><tr><td class="fwmss-upd-name"><strong>WordPress</strong><span class="fwmss-note">Version ' . esc_html( get_bloginfo( 'version' ) ) . '</span></td><td>' . wp_kses_post( $status( $avail['core'] ) ) . '</td><td class="fwmss-upd-seg">' . wp_kses( self::seg( 'upd_core', (bool) $o['core'] ), $kses ) . '</td></tr></table>';
-		echo '<p class="fwmss-note">Blocking core also stops security releases. Only block it for a short time, and keep plugins and themes up to date.</p></div></div>';
+		echo '<div class="fwmss-pane" id="pane-upd-core" data-pane="upd-core"><div class="fwmss-box"><h2>WordPress core</h2><table class="fwmss-upd"><tr><td class="fwmss-upd-name"><strong>WordPress</strong><span class="fwmss-note">Version ' . esc_html( get_bloginfo( 'version' ) ) . '</span></td><td>' . wp_kses_post( $status( $avail['core'] ) ) . '</td><td class="fwmss-upd-seg">' . wp_kses( self::auto_btn( 'core', 'core', 'WordPress', $auto['core'], (bool) $o['core'] ) . self::seg( 'upd_core', (bool) $o['core'] ), $kses ) . '</td></tr></table>';
+		echo '<p class="fwmss-note">Blocking core also stops security releases. Only block it for a short time, and keep plugins and themes up to date.</p>' . ( null === $auto['core'] ? '' : '<p class="fwmss-note">' . esc_html__( 'Auto-update On installs every new WordPress version. Off installs only small maintenance and security releases.', 'fwm-security-shield' ) . '</p>' ) . '</div></div>';
 
 		echo '<div class="fwmss-pane" id="pane-upd-plugins" data-pane="upd-plugins"><div class="fwmss-box"><h2>Plugins</h2>';
 		echo '<label class="fwmss-row"><span class="fwmss-switch"><input type="checkbox" name="upd_all_plugins" value="1"' . checked( (bool) $o['all_plugins'], true, false ) . '><i></i></span><span class="fwmss-row-t"><strong>Block updates for all plugins</strong><em>Overrides the choices below.</em></span></label>';
@@ -374,7 +405,7 @@ class FWMSS_Admin {
 		foreach ( get_plugins() as $file => $data ) {
 			$new  = isset( $avail['plugins'][ $file ] ) ? $avail['plugins'][ $file ] : '';
 			$stat = FWMSS_Updates::plugin_blocked( $file ) ? '<span class="fwmss-note">Updates blocked</span>' : $status( $new );
-			echo '<tr><td class="fwmss-upd-name"><strong>' . esc_html( $data['Name'] ) . '</strong><span class="fwmss-note">Version ' . esc_html( $data['Version'] ) . ( is_plugin_active( $file ) ? '' : ' · inactive' ) . '</span></td><td>' . wp_kses_post( $stat ) . '</td><td class="fwmss-upd-seg">' . wp_kses( self::seg( 'upd_plugin[' . md5( $file ) . ']', ! empty( $o['plugins'][ $file ] ), (bool) $o['all_plugins'] ), $kses ) . '</td></tr>';
+			echo '<tr><td class="fwmss-upd-name"><strong>' . esc_html( $data['Name'] ) . '</strong><span class="fwmss-note">Version ' . esc_html( $data['Version'] ) . ( is_plugin_active( $file ) ? '' : ' · inactive' ) . '</span></td><td>' . wp_kses_post( $stat ) . '</td><td class="fwmss-upd-seg">' . wp_kses( self::auto_btn( 'plugins', $file, $data['Name'], $auto['plugins'], FWMSS_Updates::plugin_blocked( $file ) ) . self::seg( 'upd_plugin[' . md5( $file ) . ']', ! empty( $o['plugins'][ $file ] ), (bool) $o['all_plugins'] ), $kses ) . '</td></tr>';
 		}
 		echo '</table></div></div>';
 
@@ -383,7 +414,7 @@ class FWMSS_Admin {
 		$active = get_stylesheet();
 		foreach ( wp_get_themes() as $slug => $theme ) {
 			$new = isset( $avail['themes'][ $slug ] ) ? $avail['themes'][ $slug ] : '';
-			echo '<tr><td class="fwmss-upd-name"><strong>' . esc_html( $theme->get( 'Name' ) ) . '</strong><span class="fwmss-note">Version ' . esc_html( $theme->get( 'Version' ) ) . ( $slug === $active ? ' · active' : '' ) . '</span></td><td>' . wp_kses_post( $status( $new ) ) . '</td><td class="fwmss-upd-seg">' . wp_kses( self::seg( 'upd_theme[' . md5( $slug ) . ']', ! empty( $o['themes'][ $slug ] ), (bool) $o['all_themes'] ), $kses ) . '</td></tr>';
+			echo '<tr><td class="fwmss-upd-name"><strong>' . esc_html( $theme->get( 'Name' ) ) . '</strong><span class="fwmss-note">Version ' . esc_html( $theme->get( 'Version' ) ) . ( $slug === $active ? ' · active' : '' ) . '</span></td><td>' . wp_kses_post( $status( $new ) ) . '</td><td class="fwmss-upd-seg">' . wp_kses( self::auto_btn( 'themes', $slug, $theme->get( 'Name' ), $auto['themes'], FWMSS_Updates::theme_blocked( $slug ) ) . self::seg( 'upd_theme[' . md5( $slug ) . ']', ! empty( $o['themes'][ $slug ] ), (bool) $o['all_themes'] ), $kses ) . '</td></tr>';
 		}
 		echo '</table></div></div>';
 		echo '<p><button type="submit" class="button button-primary button-large">Save update settings</button></p></form>';
@@ -507,11 +538,16 @@ class FWMSS_Admin {
 		self::subnav( array( 'loginurl' => 'Login URL', 'recaptcha' => 'reCAPTCHA', 'lockouts' => 'Login lockouts', 'twofa' => 'Two-factor (2FA)', 'blocked' => 'Blocked IPs' ) );
 		self::open_form( 'login' );
 
-		echo '<div class="fwmss-pane" id="pane-loginurl" data-pane="loginurl"><div class="fwmss-box"><h2>Custom login URL</h2><p class="fwmss-intro">Move the login page away from wp-login.php. Visitors who are not logged in get a 404 page for wp-login.php and /wp-admin/.</p>';
+		echo '<div class="fwmss-pane" id="pane-loginurl" data-pane="loginurl"><div class="fwmss-box"><h2>Custom login URL</h2><p class="fwmss-intro">Move the login page away from wp-login.php. You choose what visitors who are not logged in see at wp-login.php and /wp-admin/.</p>';
 		self::toggle( 'login_url_enable', 'Use a custom login URL' );
 		echo '<div class="fwmss-sub"><label class="fwmss-text"><span>Login address</span><span class="fwmss-prefix"><code>' . esc_html( trailingslashit( home_url() ) ) . '</code><input type="text" name="login_slug" value="' . esc_attr( $slug ) . '" pattern="[a-z0-9\-]+"></span></label>';
 		$block = FWMSS::opt( 'login_block' );
-		echo '<label class="fwmss-text"><span>When someone opens wp-login.php or /wp-admin/</span><select name="login_block"><option value="404"' . selected( $block, '404', false ) . '>Show the 404 page</option><option value="home"' . selected( $block, 'home', false ) . '>Send them to the home page</option></select></label>';
+		echo '<label class="fwmss-text"><span>When someone opens wp-login.php or /wp-admin/</span><select name="login_block" id="fwmss-block"><option value="404"' . selected( $block, '404', false ) . '>' . esc_html__( 'Show the 404 page', 'fwm-security-shield' ) . '</option><option value="page"' . selected( $block, 'page', false ) . '>' . esc_html__( 'Send them to a page I choose', 'fwm-security-shield' ) . '</option><option value="home"' . selected( $block, 'home', false ) . '>' . esc_html__( 'Send them to the home page', 'fwm-security-shield' ) . '</option></select></label>';
+		echo '<p class="fwmss-note" data-block="404"' . ( '404' === $block ? '' : ' hidden' ) . '>' . esc_html__( 'Your site\'s own 404 page is found automatically, whether it comes from your theme, Elementor or another plugin.', 'fwm-security-shield' ) . '</p>';
+		echo '<div class="fwmss-dest" data-block="page"' . ( 'page' === $block ? '' : ' hidden' ) . '><label class="fwmss-text"><span>' . esc_html__( 'Choose a page', 'fwm-security-shield' ) . '</span>';
+		$pages = wp_dropdown_pages( array( 'name' => 'login_page', 'id' => 'fwmss-block-page', 'selected' => (int) FWMSS::opt( 'login_page' ), 'show_option_none' => esc_html__( 'Select a page', 'fwm-security-shield' ), 'option_none_value' => '0', 'echo' => 0 ) );
+		echo $pages ? wp_kses( $pages, array( 'select' => array( 'name' => true, 'id' => true, 'class' => true ), 'option' => array( 'value' => true, 'selected' => true, 'class' => true ) ) ) : esc_html__( 'This site has no published pages yet.', 'fwm-security-shield' );
+		echo '</label><p class="fwmss-note">' . esc_html__( 'Only published pages are listed. If this page is deleted later, visitors see the 404 page.', 'fwm-security-shield' ) . '</p></div>';
 		if ( FWMSS_Login_URL::active() ) {
 			echo '<p class="fwmss-callout">Current login URL: <a href="' . esc_url( FWMSS_Login_URL::url() ) . '"><strong>' . esc_html( FWMSS_Login_URL::url() ) . '</strong></a></p>';
 		}

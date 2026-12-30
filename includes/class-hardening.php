@@ -103,6 +103,7 @@ class FWMSS_Hardening {
 	public static function author_scan() {
 		if ( is_user_logged_in() || is_admin() ) { return; }
 		if ( isset( $_GET['author'] ) && '' !== $_GET['author'] ) { // phpcs:ignore WordPress.Security.NonceVerification
+			nocache_headers();
 			wp_safe_redirect( home_url( '/' ), 301 );
 			exit;
 		}
