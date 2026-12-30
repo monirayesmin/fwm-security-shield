@@ -36,6 +36,35 @@
 		show( start );
 	} );
 
+	// Login URL: show only the fields of the chosen option.
+	var block = document.getElementById( 'fwmss-block' );
+	if ( block ) {
+		block.addEventListener( 'change', function () {
+			document.querySelectorAll( '[data-block]' ).forEach( function ( el ) {
+				el.hidden = el.getAttribute( 'data-block' ) !== block.value;
+			} );
+		} );
+	}
+
+	// Updates: a blocked item cannot update by itself.
+	document.querySelectorAll( '.fwmss-upd' ).forEach( function ( table ) {
+		var all = table.parentNode.querySelector( 'input[name^="upd_all_"]' );
+		function sync() {
+			table.querySelectorAll( 'tr' ).forEach( function ( row ) {
+				var btn = row.querySelector( '.fwmss-auto' );
+				var no = row.querySelector( 'input[value=block]' );
+				if ( btn && no ) {
+					var locked = no.checked || !! ( all && all.checked );
+					btn.classList.toggle( 'is-locked', locked );
+					btn.querySelector( 'input' ).disabled = locked;
+				}
+			} );
+		}
+		table.addEventListener( 'change', sync );
+		if ( all ) { all.addEventListener( 'change', sync ); }
+		sync();
+	} );
+
 	var d = window.FWMSS;
 	if ( ! d ) {
 		return;
