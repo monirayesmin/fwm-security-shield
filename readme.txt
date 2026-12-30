@@ -4,7 +4,7 @@ Tags: security, malware scanner, firewall, two-factor, login
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.6.1
+Stable tag: 1.6.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -36,7 +36,7 @@ FWM Security is a free WordPress security plugin that brings the fixes we apply 
 * Written to .htaccess on Apache and LiteSpeed, or sent by WordPress on other servers.
 
 = Login protection =
-* Custom login URL: hides wp-login.php and /wp-admin/ from visitors who are not logged in.
+* Custom login URL: hides wp-login.php and /wp-admin/ from visitors who are not logged in. They see your site's own 404 page, a page you choose or the home page.
 * Google reCAPTCHA v2 on the login, lost password and registration forms, contact forms (Contact Form 7, WPForms, Fluent Forms and Forminator) and comments (optional, uses your own keys).
 * Shortcode `[fwm_recaptcha]` puts the reCAPTCHA box exactly where you want it inside a form.
 * Login lockouts that get longer: by default 3 wrong logins = 5 minutes, 3 more = 15 minutes, 3 more = 60 minutes.
@@ -60,6 +60,7 @@ FWM Security is a free WordPress security plugin that brings the fixes we apply 
 = Update control =
 * Allow or block updates for WordPress core, each plugin and each theme.
 * Block all plugin or all theme updates with one switch.
+* Turn WordPress's own auto-update on or off for each item.
 * Blocked items show no update in WordPress and are never auto-updated.
 
 = Hardening =
@@ -143,6 +144,12 @@ QR codes are drawn in the browser with qrcode-generator by Kazuhiko Arase (MIT l
 8. Hardening options.
 
 == Changelog ==
+
+= 1.6.2 =
+* Fixed: after changing the login address, some admin pages (for example Elementor Submissions) could still show "page not found" after you logged in, because the browser remembered the block. Blocked pages are no longer remembered.
+* Custom login URL: blocked visitors see your site's own 404 page at the address they typed. It is found automatically.
+* Custom login URL: new choice to send blocked visitors to a page you choose.
+* Update control: new Auto-update button for WordPress, each plugin and each theme. It uses WordPress's own setting.
 
 = 1.6.1 =
 * Malware scan: fewer false alarms. The Wordfence rule file, saved records of the Novamira AI plugin and the warning texts of security tools are no longer reported as malware.
@@ -236,6 +243,9 @@ QR codes are drawn in the browser with qrcode-generator by Kazuhiko Arase (MIT l
 * First release.
 
 == Upgrade Notice ==
+
+= 1.6.2 =
+Fixes admin pages that showed "page not found" after login when the login address was changed. Adds an auto-update button.
 
 = 1.6.1 =
 Fewer false alarms in the malware scan and a cleaner result screen.
