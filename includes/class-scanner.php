@@ -1277,7 +1277,7 @@ class FWMSS_Scanner {
 		}
 		if ( ! $hosts ) { return ''; }
 		$dirs = implode( '|', array_map( function ( $d ) { return preg_quote( $d, '#' ); }, self::code_only_dirs() ) );
-		return '(?!(?:www\.)?(?:' . implode( '|', $hosts ) . ')(?::\d+)?/(?![^\'" >]*(?:' . $dirs . ')/)(?:[\w.~+-]+/)*[\w.~+-]+\.js(?:\?ver=[\w.-]*)?[\'" >])';
+		return '(?!(?:www\.)?(?:' . implode( '|', $hosts ) . ')(?::\d+)?/(?![^\'" >]*(?:' . $dirs . ')/)(?:[\w.~+-]+/)*[\w.~+-]+\.js(?:\?[\w.=&;%~+-]*)?[\'" >])';
 	}
 
 	/**
