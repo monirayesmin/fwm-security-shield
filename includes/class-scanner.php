@@ -14,6 +14,9 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 class FWMSS_Scanner {
 
 	const JOB     = 'fwmss_scan_job';
+	const LOCK    = 'fwmss_scan_lock';
+	const LAST    = 'fwmss_scan_last';
+	const TICK    = 'fwmss_scan_tick';
 	const REPORT  = 'fwmss_scan_report';
 	const MAX_FINDINGS = 400;
 	const IGNORE  = 'fwmss_scan_ignored';
@@ -25,6 +28,7 @@ class FWMSS_Scanner {
 	public static function init() {
 		add_action( 'wp_ajax_fwmss_scan_start', array( __CLASS__, 'ajax_start' ) );
 		add_action( 'wp_ajax_fwmss_scan_step', array( __CLASS__, 'ajax_step' ) );
+		add_action( 'wp_ajax_fwmss_scan_stop', array( __CLASS__, 'ajax_stop' ) );
 		add_action( 'wp_ajax_fwmss_scan_ignore', array( __CLASS__, 'ajax_ignore' ) );
 		add_action( 'wp_ajax_fwmss_scan_view', array( __CLASS__, 'ajax_view' ) );
 		add_action( 'admin_post_fwmss_scan_report', array( __CLASS__, 'download' ) );
@@ -177,14 +181,35 @@ class FWMSS_Scanner {
 		);
 	}
 
+	/** Starts a scan. The work itself is done in steps, on the server, so the page may be closed. */
 	public static function ajax_start() {
 		self::guard();
+		if ( self::job() ) { wp_send_json_success( self::status() ); } // Already running: just show it.
+		$dir = self::dir();
+		foreach ( array_merge( (array) glob( $dir . '*.txt' ), (array) glob( $dir . '*.json' ) ) as $old ) { if ( $old ) { wp_delete_file( $old ); } }
+		delete_option( self::LAST );
+		update_option( self::JOB, self::fresh(), false );
+		self::kick();
+		wp_send_json_success( self::status() );
+	}
+
+	private static function fresh() {
+		return array( 'started' => time(), 'key' => wp_generate_password( 24, false ), 'phase' => 'prep', 'for' => self::versions(), 'beat' => microtime( true ), 'cron' => 0, 'kick' => time(), 'tries' => 0 );
+	}
+
+	/** The checksums of a scan belong to these versions. */
+	private static function versions() {
+		return FWMSS_VER . '|' . get_bloginfo( 'version' );
+	}
+
+	/** Lists the files and loads the official checksums. */
+	private static function prepare( $job ) {
 		@set_time_limit( 120 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		$dir  = self::dir();
-		foreach ( array_merge( (array) glob( $dir . '*.txt' ), (array) glob( $dir . '*.json' ) ) as $old ) { if ( $old ) { wp_delete_file( $old ); } }
-		$key  = wp_generate_password( 24, false );
+		$key  = $job['key'];
 		$list = $dir . 'files-' . $key . '.txt';
-		$fh   = fopen( $list, 'wb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		$fh   = @fopen( $list, 'wb' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		if ( ! $fh ) { $job['error'] = __( 'The scan could not write to the uploads folder. Check its permissions.', 'fwm-security-shield' ); return $job; }
 		$n    = 0;
 		$skip = self::code_only_dirs();
 		$note = array();
@@ -212,9 +237,7 @@ class FWMSS_Scanner {
 
 		global $wpdb;
 		$tables = $wpdb->get_col( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $wpdb->prefix ) . '%' ) );
-		$job = array(
-			'started'  => time(),
-			'key'      => $key,
+		return array_merge( $job, array(
 			'phase'    => 'files',
 			'total'    => $n,
 			'pos'      => 0,
@@ -236,40 +259,233 @@ class FWMSS_Scanner {
 			'nocheck'  => array(),
 			'nocheck_n' => array( 'big' => 0, 'read' => 0, 'hard' => 0 ),
 			'partly'   => array_values( $note ),
-		);
-		update_option( self::JOB, $job, false );
-		wp_send_json_success( array( 'total' => $n, 'tables' => count( $tables ), 'core' => ! empty( $core ), 'official' => count( $plug['official'] ), 'premium' => count( $plug['premium'] ) ) );
+		) );
 	}
 
 	/* ---------------------------------------------------------- step */
 
+	/** The running scan, read straight from the database: another process may have changed or stopped it. */
+	private static function job() {
+		global $wpdb;
+		$v = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::JOB ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$j = is_string( $v ) && is_serialized( $v ) ? @unserialize( trim( $v ), array( 'allowed_classes' => false ) ) : null; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- no objects allowed.
+		return is_array( $j ) && isset( $j['beat'], $j['key'], $j['phase'] ) ? $j : null;
+	}
+
+	/** Saves the job only when this same scan still exists, so a stopped scan never comes back. */
+	private static function save_job( $job ) {
+		global $wpdb;
+		$job['beat'] = microtime( true );
+		$ok = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value LIKE %s", serialize( $job ), self::JOB, '%' . $wpdb->esc_like( $job['key'] ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+		wp_cache_delete( self::JOB, 'options' );
+		return (bool) $ok;
+	}
+
+	/** Ends the job. True only for the one process that ended it. */
+	private static function drop_job( $job ) {
+		global $wpdb;
+		$ok = $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value LIKE %s", self::JOB, '%' . $wpdb->esc_like( $job['key'] ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		wp_cache_delete( self::JOB, 'options' );
+		return (bool) $ok;
+	}
+
+	private static function drop_files( $job ) {
+		$dir = self::dir();
+		$key = preg_replace( '/[^A-Za-z0-9]/', '', (string) $job['key'] );
+		wp_delete_file( $dir . 'files-' . $key . '.txt' );
+		wp_delete_file( $dir . 'sums-' . $key . '.json' );
+	}
+
+	/** One step at a time, also when several pages and the server work on the same scan. Returns the lock value or ''. */
+	private static function lock( $seconds ) {
+		global $wpdb;
+		$new = ( time() + $seconds ) . '.' . wp_generate_password( 8, false );
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery
+		if ( $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'off')", self::LOCK, $new ) ) ) { return $new; }
+		$old = (string) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::LOCK ) );
+		if ( '' === $old || (int) $old > time() ) { return ''; }
+		return $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s", $new, self::LOCK, $old ) ) ? $new : '';
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery
+	}
+
+	public static function unlock( $value ) {
+		global $wpdb;
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", self::LOCK, $value ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
+
+	/** Does one step (about 8 seconds). False when there is nothing to do or another process is busy. */
+	private static function run_step( $cron ) {
+		$job = self::job();
+		if ( ! $job ) { return false; }
+		$lock = self::lock( 'prep' === $job['phase'] ? 180 : 60 );
+		if ( '' === $lock ) { return false; }
+		register_shutdown_function( array( __CLASS__, 'unlock' ), $lock ); // Also after a fatal error.
+		$job = self::job(); // Again: it may have moved on before the lock.
+		if ( ! $job ) { self::unlock( $lock ); return false; }
+		if ( $job['tries'] >= 3 ) {
+			self::fail( $job, __( 'The server stopped the same step three times. It may have too little memory or time.', 'fwm-security-shield' ) );
+			self::unlock( $lock );
+			return false;
+		}
+		if ( self::versions() !== $job['for'] ) { // Updated during the scan: the official copies changed, so start over.
+			self::drop_files( $job );
+			$job = array_merge( self::fresh(), array( 'key' => $job['key'], 'started' => $job['started'], 'kick' => $job['kick'] ) );
+		}
+		$job['tries']++;
+		if ( $cron ) { $job['cron'] = time(); }
+		if ( ! self::save_job( $job ) ) { self::unlock( $lock ); return false; }
+		try {
+			if ( 'prep' === $job['phase'] ) {
+				$job = self::prepare( $job );
+			} elseif ( 'files' === $job['phase'] ) {
+				$job = self::step_files( $job, microtime( true ) );
+			} elseif ( 'db' === $job['phase'] ) {
+				$job = self::step_db( $job, microtime( true ) );
+			}
+		} catch ( Throwable $e ) {
+			self::unlock( $lock );
+			return true; // Tried again, at most three times.
+		}
+		if ( ! empty( $job['error'] ) ) {
+			self::fail( $job, $job['error'] );
+		} elseif ( 'done' === $job['phase'] ) {
+			if ( self::drop_job( $job ) ) {
+				self::finish( $job );
+				update_option( self::LAST, array( 'state' => 'done', 'seen' => 0 ), false );
+			}
+		} else {
+			$job['tries'] = 0;
+			if ( $cron ) { $job['cron'] = time(); }
+			if ( ! self::save_job( $job ) && ! self::job() ) { self::drop_files( $job ); } // Stopped meanwhile.
+		}
+		self::unlock( $lock );
+		return true;
+	}
+
+	private static function fail( $job, $message ) {
+		if ( ! self::drop_job( $job ) ) { return; }
+		self::drop_files( $job );
+		update_option( self::LAST, array( 'state' => 'failed', 'seen' => 0, 'msg' => $message ), false );
+	}
+
+	/** Asks this site's own WP-Cron to go on now, without waiting for the next visitor. */
+	public static function kick() {
+		wp_clear_scheduled_hook( self::TICK );
+		wp_schedule_single_event( time(), self::TICK );
+		wp_remote_post( site_url( 'wp-cron.php' ), array( 'timeout' => 0.01, 'blocking' => false, 'sslverify' => apply_filters( 'https_local_ssl_verify', false ) ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress core filter, used the same way in spawn_cron().
+	}
+
+	/** WP-Cron: a few steps, then the next round. */
+	public static function tick() {
+		if ( ! self::job() ) { return; }
+		wp_clear_scheduled_hook( self::TICK );
+		wp_schedule_single_event( time() + 90, self::TICK ); // Goes on after a crash too.
+		$t0 = microtime( true );
+		do {
+			if ( ! self::run_step( true ) ) { sleep( 1 ); }
+		} while ( self::job() && microtime( true ) - $t0 < 12 );
+		if ( self::job() ) {
+			add_action( 'shutdown', array( __CLASS__, 'kick' ), 9999 ); // After WordPress released its cron lock.
+		} else {
+			wp_clear_scheduled_hook( self::TICK );
+		}
+	}
+
+	/** Stops the scan and removes its work files. The last report stays. */
+	public static function stop() {
+		$job = self::job();
+		if ( $job && self::drop_job( $job ) ) { self::drop_files( $job ); }
+		delete_option( self::LOCK );
+		wp_clear_scheduled_hook( self::TICK );
+		return (bool) $job;
+	}
+
+	public static function ajax_stop() {
+		self::guard();
+		if ( self::stop() ) { update_option( self::LAST, array( 'state' => 'stopped', 'seen' => 1 ), false ); }
+		wp_send_json_success( self::status() );
+	}
+
+	/** Progress for the screen: "running", or how the last scan ended. */
+	public static function status() {
+		$job = self::job();
+		if ( ! $job ) {
+			wp_cache_delete( self::LAST, 'options' );
+			$last = get_option( self::LAST );
+			return array(
+				'state' => is_array( $last ) && isset( $last['state'] ) ? $last['state'] : 'idle',
+				'msg'   => is_array( $last ) && isset( $last['msg'] ) ? $last['msg'] : '',
+			);
+		}
+		$prep = 'prep' === $job['phase'];
+		$pct  = 0;
+		if ( 'files' === $job['phase'] ) { $pct = $job['total'] ? $job['pos'] / $job['total'] * 85 : 85; }
+		if ( 'db' === $job['phase'] ) { $pct = 85 + ( count( $job['tables'] ) ? $job['tpos'] / count( $job['tables'] ) * 15 : 15 ); }
+		return array(
+			'state' => 'running',
+			'phase' => $job['phase'],
+			'pct'   => round( $pct, 1 ),
+			'pos'   => $prep ? 0 : (int) $job['pos'],
+			'total' => $prep ? 0 : (int) $job['total'],
+			'now'   => isset( $job['now'] ) ? wp_check_invalid_utf8( $job['now'], true ) : '',
+		);
+	}
+
+	/** The message on the other tabs after a scan ended, until the result was opened. */
+	public static function note() {
+		$last = get_option( self::LAST );
+		if ( ! is_array( $last ) || ! empty( $last['seen'] ) || self::job() ) { return null; }
+		if ( 'failed' === $last['state'] ) { return array( 'cls' => 'is-bad', 'text' => __( 'The malware scan could not finish.', 'fwm-security-shield' ) ); }
+		$r = self::apply_ignores( get_option( self::REPORT ) );
+		if ( 'done' !== $last['state'] || ! is_array( $r ) ) { return null; }
+		$n = count( $r['findings'] );
+		if ( ! $n ) { return array( 'cls' => 'is-ok', 'text' => __( 'Malware scan finished: your site is clean', 'fwm-security-shield' ) ); }
+		if ( ! empty( $r['critical'] ) ) {
+			/* translators: %s: number of issues. */
+			return array( 'cls' => 'is-bad', 'text' => sprintf( _n( 'Malware scan finished: %s issue found', 'Malware scan finished: %s issues found', $n, 'fwm-security-shield' ), number_format_i18n( $n ) ) );
+		}
+		/* translators: %s: number of items. */
+		return array( 'cls' => 'is-warn', 'text' => sprintf( _n( 'Malware scan finished: %s item to review', 'Malware scan finished: %s items to review', $n, 'fwm-security-shield' ), number_format_i18n( $n ) ) );
+	}
+
+	public static function mark_seen() {
+		$last = get_option( self::LAST );
+		if ( is_array( $last ) && empty( $last['seen'] ) && ! self::job() ) {
+			$last['seen'] = 1;
+			update_option( self::LAST, $last, false );
+		}
+	}
+
+	/** The open page asks for progress. When the server cannot go on by itself, the page does the steps, as before. */
 	public static function ajax_step() {
 		self::guard();
-		$job = get_option( self::JOB );
-		if ( ! is_array( $job ) ) { wp_send_json_error( array( 'message' => 'No scan running. Start a new scan.' ) ); }
-		$t0 = microtime( true );
-		if ( 'files' === $job['phase'] ) {
-			$job = self::step_files( $job, $t0 );
-		} elseif ( 'db' === $job['phase'] ) {
-			$job = self::step_db( $job, $t0 );
+		$job  = self::job();
+		$did  = false;
+		if ( $job && time() - max( (int) $job['cron'], (int) $job['started'] + ( $job['cron'] ? 0 : -4 ) ) > 8 ) {
+			if ( time() - (int) $job['kick'] > 30 ) {
+				$job['kick'] = time();
+				$lock = self::lock( 10 );
+				if ( '' !== $lock ) {
+					$now = self::job();
+					if ( $now ) { $now['kick'] = time(); self::save_job( $now ); }
+					self::unlock( $lock );
+					self::kick();
+				}
+			}
+			$did = self::run_step( false );
 		}
-		$done = 'done' === $job['phase'];
-		if ( $done ) {
-			$report = self::finish( $job );
-			delete_option( self::JOB );
-			wp_send_json_success( array( 'done' => true, 'report' => self::for_screen( $report ) ) );
+		$out = self::status();
+		$out['wait'] = ! $did;
+		if ( 'running' !== $out['state'] ) {
+			if ( ! empty( $_POST['view'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in guard().
+				wp_cache_delete( self::REPORT, 'options' );
+				$out['report'] = self::for_screen( get_option( self::REPORT, null ) );
+				self::mark_seen();
+			} else {
+				$out['note'] = self::note();
+			}
 		}
-		update_option( self::JOB, $job, false );
-		$pct = 'files' === $job['phase'] ? ( $job['total'] ? $job['pos'] / $job['total'] * 85 : 85 ) : 85 + ( count( $job['tables'] ) ? $job['tpos'] / count( $job['tables'] ) * 15 : 15 );
-		wp_send_json_success( array(
-			'done'   => false,
-			'phase'  => $job['phase'],
-			'pct'    => round( $pct, 1 ),
-			'pos'    => $job['pos'],
-			'total'  => $job['total'],
-			'now'    => isset( $job['now'] ) ? $job['now'] : '',
-			'issues' => (int) $job['open'],
-		) );
+		wp_send_json_success( $out );
 	}
 
 	const NEW_ADMIN = 'Administrator account created in the last 30 days. Make sure you know this account.';
@@ -442,6 +658,19 @@ class FWMSS_Scanner {
 	/** Texts for admin.js. */
 	public static function texts() {
 		return array(
+			/* translators: %1$s: percentage, for example 45%. */
+			'running'   => __( 'Malware scan is running: %1$s', 'fwm-security-shield' ),
+			/* translators: 1: checked files, 2: all files. */
+			'files'     => __( '%1$s / %2$s files', 'fwm-security-shield' ),
+			'prep'      => __( 'Preparing…', 'fwm-security-shield' ),
+			'prepNow'   => __( 'Listing files and loading official checksums…', 'fwm-security-shield' ),
+			'dbNow'     => __( 'Checking the database…', 'fwm-security-shield' ),
+			'ready'     => __( 'Ready', 'fwm-security-shield' ),
+			'start'     => __( 'Start scan', 'fwm-security-shield' ),
+			'viewScan'  => __( 'View scan', 'fwm-security-shield' ),
+			'viewRes'   => __( 'View result', 'fwm-security-shield' ),
+			'stopped'   => __( 'Scan stopped. You can start a new scan at any time.', 'fwm-security-shield' ),
+			'lost'      => __( 'No answer from the server. The scan may still be running. Reload this page to see it.', 'fwm-security-shield' ),
 			'found'     => __( 'Results Found', 'fwm-security-shield' ),
 			'safe'      => __( 'Safe Results', 'fwm-security-shield' ),
 			'ignored'   => __( 'Ignored Results', 'fwm-security-shield' ),
@@ -678,6 +907,10 @@ class FWMSS_Scanner {
 	private static function step_files( $job, $t0 ) {
 		$dir  = self::dir();
 		$key  = preg_replace( '/[^A-Za-z0-9]/', '', (string) $job['key'] );
+		if ( ! is_file( $dir . 'files-' . $key . '.txt' ) || ! is_file( $dir . 'sums-' . $key . '.json' ) ) {
+			$job['error'] = __( 'The work files of this scan were removed. Start a new scan.', 'fwm-security-shield' );
+			return $job;
+		}
 		$sums = json_decode( (string) file_get_contents( $dir . 'sums-' . $key . '.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 		$core = isset( $sums['core'] ) ? $sums['core'] : array();
 		$plug = isset( $sums['plugins'] ) ? $sums['plugins'] : array();
@@ -990,7 +1223,7 @@ class FWMSS_Scanner {
 	 */
 	public static function match_value( $v, $table, $r = array() ) {
 		global $wpdb;
-		$strong = '#(eval\s*\(\s*(atob|String\.fromCharCode|unescape|base64_decode)|document\.write\s*\(\s*unescape|String\.fromCharCode\s*\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*\d+|base64_decode\s*\(|<script[^>]+src=[\'"]?https?://(?![^\'" >]*(google|gstatic|googletagmanager|facebook|cloudflare|jsdelivr|jquery|wp\.com|youtube|vimeo|hotjar|clarity\.ms|elementor|stripe|paypal|recaptcha)))#i';
+		$strong = '#(eval\s*\(\s*(atob|String\.fromCharCode|unescape|base64_decode)|document\.write\s*\(\s*unescape|String\.fromCharCode\s*\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*\d+|base64_decode\s*\(|<script[^>]+src=[\'"]?https?://' . self::own_script() . '(?![^\'" >]*(google|gstatic|googletagmanager|facebook|cloudflare|jsdelivr|jquery|wp\.com|youtube|vimeo|hotjar|clarity\.ms|elementor|stripe|paypal|recaptcha)))#i';
 		$words  = '(?:viagra|cialis|levitra|kamagra|casino online|online casino|payday loans?|replica watches|porn|xxx videos)';
 
 		// Elementor keeps a text copy of each post for AI agents. Code examples in it are marked, not escaped.
@@ -1030,6 +1263,21 @@ class FWMSS_Scanner {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Regex part: not a plain .js file of this same site. Such a file is not "another site", and the file scan
+	 * checks it. Not for cache and backup folders, where only PHP files are checked, and not for other addresses.
+	 */
+	private static function own_script() {
+		$hosts = array();
+		foreach ( array( home_url(), site_url() ) as $u ) {
+			$h = (string) preg_replace( '/^www\./i', '', (string) wp_parse_url( $u, PHP_URL_HOST ) );
+			if ( '' !== $h ) { $hosts[ $h ] = preg_quote( $h, '#' ); }
+		}
+		if ( ! $hosts ) { return ''; }
+		$dirs = implode( '|', array_map( function ( $d ) { return preg_quote( $d, '#' ); }, self::code_only_dirs() ) );
+		return '(?!(?:www\.)?(?:' . implode( '|', $hosts ) . ')(?::\d+)?/(?![^\'" >]*(?:' . $dirs . ')/)(?:[\w.~+-]+/)*[\w.~+-]+\.js(?:\?ver=[\w.-]*)?[\'" >])';
 	}
 
 	/**
@@ -1171,6 +1419,9 @@ class FWMSS_Scanner {
 				self::next_table( $job );
 			}
 		}
+		// WP-Cron may run other plugins' work after this, so put the limits back.
+		$wpdb->query( 'SET SESSION max_execution_time = @@GLOBAL.max_execution_time' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->query( 'SET SESSION max_statement_time = @@GLOBAL.max_statement_time' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$wpdb->suppress_errors( false );
 
 		if ( $job['tpos'] >= count( $job['tables'] ) ) {
@@ -1267,10 +1518,7 @@ class FWMSS_Scanner {
 		);
 		$report = self::apply_ignores( $report );
 		update_option( self::REPORT, $report, false );
-		$d = self::dir();
-		$key = preg_replace( '/[^A-Za-z0-9]/', '', (string) $job['key'] );
-		wp_delete_file( $d . 'files-' . $key . '.txt' );
-		wp_delete_file( $d . 'sums-' . $key . '.json' );
+		self::drop_files( $job );
 		return $report;
 	}
 

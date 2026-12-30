@@ -86,6 +86,8 @@ class FWMSS_Admin {
 				'nonce' => wp_create_nonce( 'fwmss_ajax' ),
 				'report' => FWMSS_Scanner::allowed() ? FWMSS_Scanner::for_screen( get_option( FWMSS_Scanner::REPORT, null ) ) : null,
 				'scan'   => FWMSS_Scanner::texts(),
+				'job'    => FWMSS_Scanner::allowed() ? FWMSS_Scanner::status() : null,
+				'note'   => FWMSS_Scanner::allowed() ? FWMSS_Scanner::note() : null,
 				'dl'     => wp_nonce_url( admin_url( 'admin-post.php?action=fwmss_scan_report' ), 'fwmss_scan_report' ),
 				'help'   => 'https://fixwpmalware.com/services/wordpress-malware-removal/',
 				'i18n'  => array(
@@ -473,7 +475,11 @@ class FWMSS_Admin {
 		foreach ( self::$tabs as $k => $label ) {
 			echo '<a href="' . esc_url( self::url( $k ) ) . '" class="nav-tab' . ( $k === $tab ? ' nav-tab-active' : '' ) . '">' . esc_html( $label ) . '</a>';
 		}
-		echo '</nav><div class="fwmss-body">';
+		echo '</nav>';
+		if ( 'scan' !== $tab && FWMSS_Scanner::allowed() ) {
+			echo '<div class="fwmss-run" id="fwmss-run" hidden><div class="t"><b role="status"></b><span></span><div class="bar"><i></i></div></div><a class="button" href="' . esc_url( self::url( 'scan' ) ) . '"></a><button type="button" class="button is-stop">' . esc_html__( 'Stop scan', 'fwm-security-shield' ) . '</button></div>';
+		}
+		echo '<div class="fwmss-body">';
 		call_user_func( array( __CLASS__, 'tab_' . $tab ) );
 		echo '</div></div>';
 	}
@@ -686,10 +692,11 @@ class FWMSS_Admin {
 	}
 
 	private static function tab_scan() {
+		if ( FWMSS_Scanner::allowed() ) { FWMSS_Scanner::mark_seen(); }
 		echo '<div class="fwmss-box fwmss-scan" id="fwmss-scan">';
 		echo '<div class="fwmss-scan-top"><div class="fwmss-ring2" id="fwmss-ring"><svg viewBox="0 0 200 200"><defs><linearGradient id="fwmssg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#00a3a3"/><stop offset="1" stop-color="#2271b1"/></linearGradient></defs><circle class="bg" cx="100" cy="100" r="86"/><circle class="fg" id="fwmss-arc" cx="100" cy="100" r="86"/></svg><div class="fwmss-ring2-c"><b id="fwmss-pct">0%</b><span id="fwmss-sub">Ready</span></div><i class="d1"></i><i class="d2"></i><i class="d3"></i></div>';
 		echo '<div class="fwmss-scan-side"><h2>Malware scan</h2><p class="fwmss-intro">Checks WordPress core and wordpress.org plugins against their official copies, scans themes, premium plugins and uploads for malware code, and checks every database table. It only reports. Nothing is changed or deleted.</p>';
-		echo '<p><button type="button" class="button button-primary button-hero" id="fwmss-scan-go">Start scan</button></p><p class="fwmss-note" id="fwmss-now"></p></div></div>';
+		echo '<p><button type="button" class="button button-primary button-hero" id="fwmss-scan-go">Start scan</button><button type="button" class="button button-hero is-stop" id="fwmss-scan-stop" hidden>' . esc_html__( 'Stop scan', 'fwm-security-shield' ) . '</button></p><p class="fwmss-bgnote" id="fwmss-bgnote" hidden>' . esc_html__( 'You can open another tab or close this page. The scan keeps running.', 'fwm-security-shield' ) . '</p><p class="fwmss-note" id="fwmss-now"></p></div></div>';
 		echo '<div class="fwmss-steps"><div data-s="core"><span></span><b>Core files</b><em>Official checksums</em></div><div data-s="plugins"><span></span><b>Plugins &amp; themes</b><em>Checksums and patterns</em></div><div data-s="uploads"><span></span><b>Uploads</b><em>Hidden PHP files</em></div><div data-s="db"><span></span><b>Database</b><em>All tables</em></div></div>';
 		echo '<div id="fwmss-report"></div></div>';
 	}
