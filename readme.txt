@@ -4,7 +4,7 @@ Tags: security, malware scanner, firewall, two-factor, login
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.6.3
+Stable tag: 1.6.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -145,6 +145,9 @@ QR codes are drawn in the browser with qrcode-generator by Kazuhiko Arase (MIT l
 
 == Changelog ==
 
+= 1.6.4 =
+* Malware scan: script files of your own site with a version in the address, such as script.js?v=2, are no longer reported as a script from another site.
+
 = 1.6.3 =
 * Malware scan: the scan keeps running when you open another tab or close the page. Come back any time to see how far it is.
 * Malware scan: the other tabs of the plugin show the progress and tell you when the scan has finished.
@@ -249,6 +252,9 @@ QR codes are drawn in the browser with qrcode-generator by Kazuhiko Arase (MIT l
 * First release.
 
 == Upgrade Notice ==
+
+= 1.6.4 =
+The malware scan keeps running when you leave the page, and there are fewer false alarms.
 
 = 1.6.3 =
 The malware scan keeps running when you leave the page, and there are fewer false alarms.
