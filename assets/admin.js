@@ -240,7 +240,7 @@
 /* Malware scan */
 (function(){
 	var box=document.getElementById('fwmss-scan'),d=window.FWMSS;if(!box||!d){return;}
-	var ring=document.getElementById('fwmss-ring'),arc=document.getElementById('fwmss-arc'),pct=document.getElementById('fwmss-pct'),sub=document.getElementById('fwmss-sub'),now=document.getElementById('fwmss-now'),go=document.getElementById('fwmss-scan-go'),rep=document.getElementById('fwmss-report'),C=540.4;
+	var ring=document.getElementById('fwmss-ring'),arc=document.getElementById('fwmss-arc'),pct=document.getElementById('fwmss-pct'),sub=document.getElementById('fwmss-sub'),now=document.getElementById('fwmss-now'),go=document.getElementById('fwmss-scan-go'),rep=document.getElementById('fwmss-report'),halt=document.getElementById('fwmss-scan-stop'),bg=document.getElementById('fwmss-bgnote'),run=0,bad=0,C=540.4;
 	function esc(s){var e=document.createElement('div');e.textContent=s==null?'':String(s);return e.innerHTML;}
 	function setP(p){arc.style.strokeDashoffset=C-C*Math.min(100,p)/100;pct.textContent=Math.round(p)+'%';}
 	function steps(active,doneAll){var order=['core','plugins','uploads','db'],ai=order.indexOf(active);box.querySelectorAll('.fwmss-steps div').forEach(function(el,i){el.classList.toggle('is-done',doneAll||i<ai);el.classList.toggle('is-run',!doneAll&&i===ai);});}
@@ -278,6 +278,7 @@
 		}).catch(function(e){dl.querySelector('.b').textContent='Error: '+e.message;});
 	}
 	function show(r){
+		busy(false);
 		ring.classList.remove('is-run');steps('',true);
 		var lists={found:r.findings||[],safe:r.safe||[],ign:r.ignored||[]},n=lists.found.length,crit=r.critical,bad=n>0,warn=bad&&!crit;
 		ring.classList.toggle('is-bad',bad&&!warn);ring.classList.toggle('is-warn',warn);ring.classList.toggle('is-ok',!bad);setP(100);
@@ -334,16 +335,56 @@
 		on('[data-v]',function(b){view(lists[tabOn][b.getAttribute('data-v')]);});
 		on('.fwmss-undo button',function(b){b.disabled=true;save(last.k,last.mode).then(function(){last=null;show(d.report);}).catch(failed);});
 	}
-	function loop(){post('fwmss_scan_step').then(function(j){
-		if(!j||!j.success){throw new Error(j&&j.data&&j.data.message?j.data.message:'Scan stopped.');}
-		var r=j.data;if(r.done){d.report=r.report;now.textContent='';show(r.report);return;}
-		setP(r.pct);sub.textContent=r.phase==='db'?'Checking the database…':(r.pos+' / '+r.total+' files');now.textContent='Checking: '+r.now;steps(r.phase==='db'?'db':stepOf(r.now),false);loop();
-	}).catch(function(e){ring.classList.remove('is-run');now.textContent='Error: '+e.message+' Click the button to try again.';go.disabled=false;});}
+	function busy(on){go.hidden=on;go.disabled=on;halt.hidden=!on;halt.disabled=false;bg.hidden=!on;}
+	function idle(msg){
+		run++;busy(false);ring.classList.remove('is-run');
+		if(d.report&&d.report.time){show(d.report);}else{setP(0);sub.textContent=tx('ready');steps('',false);go.textContent=tx('start');}
+		now.textContent=msg||'';
+	}
+	function paint(r){
+		var p=r.phase==='prep';setP(r.pct);
+		sub.textContent=p?tx('prep'):r.phase==='db'?tx('dbNow'):tx('files',r.pos,r.total);
+		now.textContent=p||!r.now?tx('prepNow'):'Checking: '+r.now;steps(p?'core':r.phase==='db'?'db':stepOf(r.now),false);
+	}
+	function begin(){
+		run++;bad=0;busy(true);tabOn='found';flt='all';open={};last=null;rep.innerHTML='';ring.classList.remove('is-bad','is-ok','is-warn');ring.classList.add('is-run');
+	}
+	// The scan runs on the server. This only shows how far it is, and helps when the server cannot go on by itself.
+	function loop(){var id=run;post('fwmss_scan_step',{view:1}).then(function(j){
+		if(id!==run){return;}
+		if(!j||!j.success){throw new Error(j&&j.data&&j.data.message?j.data.message:tx('lost'));}
+		var r=j.data;bad=0;
+		if(r.state==='running'){paint(r);setTimeout(function(){if(id===run){loop();}},r.wait?1500:50);return;}
+		if(r.report){d.report=r.report;}
+		if(r.state==='done'){run++;now.textContent='';show(d.report);}else{idle(r.state==='failed'?'Error: '+r.msg:tx('stopped'));}
+	}).catch(function(e){if(id!==run){return;}if(++bad<5){setTimeout(function(){if(id===run){loop();}},3000);return;}idle('Error: '+e.message);});}
 	go.addEventListener('click',function(){
-		go.disabled=true;tabOn='found';flt='all';open={};last=null;rep.innerHTML='';ring.classList.remove('is-bad','is-ok','is-warn');ring.classList.add('is-run');setP(0);sub.textContent='Preparing…';now.textContent='Listing files and loading official checksums…';steps('core',false);
-		post('fwmss_scan_start').then(function(j){if(!j||!j.success){throw new Error(j&&j.data&&j.data.message?j.data.message:'Could not start.');}loop();}).catch(function(e){ring.classList.remove('is-run');now.textContent='Error: '+e.message;go.disabled=false;});
+		begin();paint({phase:'prep',pct:0});
+		var id=run;post('fwmss_scan_start').then(function(j){if(id!==run){return;}if(!j||!j.success){throw new Error(j&&j.data&&j.data.message?j.data.message:'Could not start.');}paint(j.data);loop();}).catch(function(e){if(id===run){idle('Error: '+e.message);}});
 	});
-	if(d.report&&d.report.time){show(d.report);}
+	halt.addEventListener('click',function(){
+		halt.disabled=true;run++;
+		post('fwmss_scan_stop').then(function(j){if(!j||!j.success){throw new Error(tx('lost'));}idle(tx('stopped'));go.focus();}).catch(function(e){halt.disabled=false;now.textContent='Error: '+e.message;loop();});
+	});
+	if(d.job&&d.job.state==='running'){begin();paint(d.job);loop();}
+	else if(d.report&&d.report.time){show(d.report);}
+	if(d.job&&d.job.state==='failed'&&d.job.msg){now.textContent='Error: '+d.job.msg;}
+})();
+/* Progress of a running scan on the other tabs of this plugin */
+(function(){
+	var el=document.getElementById('fwmss-run'),d=window.FWMSS;if(!el||!d||!d.scan){return;}
+	var T=d.scan,b=el.querySelector('b'),s=el.querySelector('span'),bar=el.querySelector('.bar'),fill=bar.querySelector('i'),link=el.querySelector('a'),halt=el.querySelector('button'),tab=document.querySelector('.fwmss-tabs a[href*="tab=scan"]'),pc=null,bad=0,off=false;
+	function tx(k,a,c){return String(T[k]||'').replace('%1$s',a).replace('%2$s',c);}
+	function post(a){var fd=new FormData();fd.append('action',a);fd.append('nonce',d.nonce);return fetch(d.ajax,{method:'POST',credentials:'same-origin',body:fd}).then(function(r){return r.json();});}
+	function badge(t){if(!tab){return;}if(!t){if(pc){pc.remove();pc=null;}return;}if(!pc){pc=document.createElement('span');pc.className='fwmss-pc';tab.appendChild(pc);}pc.textContent=t;}
+	function running(r){var p=Math.round(r.pct);el.className='fwmss-run';el.hidden=false;b.textContent=tx('running',p+'%');s.textContent=r.phase==='prep'?T.prep:r.phase==='db'?T.dbNow:tx('files',r.pos,r.total);bar.hidden=false;fill.style.width=r.pct+'%';link.textContent=T.viewScan;halt.hidden=false;badge(p+'%');}
+	function ended(n){badge('');if(!n){el.hidden=true;return;}el.className='fwmss-run '+n.cls;el.hidden=false;b.textContent=n.text;s.textContent='';bar.hidden=true;link.textContent=T.viewRes;halt.hidden=true;}
+	function loop(){if(off){return;}post('fwmss_scan_step').then(function(j){
+		if(off){return;}if(!j||!j.success){throw new Error();}bad=0;
+		if(j.data.state==='running'){running(j.data);setTimeout(loop,j.data.wait?2000:50);}else{ended(j.data.note);}
+	}).catch(function(){if(!off&&++bad<5){setTimeout(loop,4000);}});}
+	halt.addEventListener('click',function(){halt.disabled=true;off=true;post('fwmss_scan_stop').then(function(j){halt.disabled=false;if(!j||!j.success){throw new Error();}ended(null);}).catch(function(){halt.disabled=false;off=false;loop();});});
+	if(d.job&&d.job.state==='running'){running(d.job);loop();}else if(d.note){ended(d.note);}
 })();
 /* Copy button of the reCAPTCHA shortcode */
 (function(){
