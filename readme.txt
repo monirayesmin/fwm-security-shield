@@ -4,7 +4,7 @@ Tags: security, malware scanner, firewall, two-factor, login
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.6.2
+Stable tag: 1.6.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -145,6 +145,12 @@ QR codes are drawn in the browser with qrcode-generator by Kazuhiko Arase (MIT l
 
 == Changelog ==
 
+= 1.6.3 =
+* Malware scan: the scan keeps running when you open another tab or close the page. Come back any time to see how far it is.
+* Malware scan: the other tabs of the plugin show the progress and tell you when the scan has finished.
+* Malware scan: new Stop scan button.
+* Malware scan: fewer false alarms. A script file loaded from your own site is no longer reported as a script from another site. The file itself is still checked.
+
 = 1.6.2 =
 * Fixed: after changing the login address, some admin pages (for example Elementor Submissions) could still show "page not found" after you logged in, because the browser remembered the block. Blocked pages are no longer remembered.
 * Custom login URL: blocked visitors see your site's own 404 page at the address they typed. It is found automatically.
@@ -243,6 +249,9 @@ QR codes are drawn in the browser with qrcode-generator by Kazuhiko Arase (MIT l
 * First release.
 
 == Upgrade Notice ==
+
+= 1.6.3 =
+The malware scan keeps running when you leave the page, and there are fewer false alarms.
 
 = 1.6.2 =
 Fixes admin pages that showed "page not found" after login when the login address was changed. Adds an auto-update button.
