@@ -1,6 +1,6 @@
 <?php
 if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) { exit; }
-// Keep the settings when the other copy (GitHub or WordPress.org version) is still installed: both use the same ones.
+// Keep the settings when the other copy of this plugin is still installed: both use the same ones.
 foreach ( (array) glob( WP_PLUGIN_DIR . '/fwm-security*/includes/class-scanner.php' ) as $fwmss_copy ) {
 	if ( wp_normalize_path( dirname( $fwmss_copy, 2 ) ) !== wp_normalize_path( __DIR__ ) ) { return; }
 }
@@ -9,7 +9,10 @@ delete_option( 'fwmss_version' );
 delete_option( 'fwmss_lock_log' );
 delete_option( 'fwmss_active_locks' );
 delete_option( 'fwmss_htaccess_headers' );
+// @client-only-start
 delete_option( 'fwmss_updates' );
+delete_transient( 'fwmss_remote_sigs' );
+// @client-only-end
 foreach ( array( '_fwmss_2fa_secret', '_fwmss_2fa_pending', '_fwmss_2fa_backup', '_fwmss_2fa_last', '_fwmss_2fa_fails' ) as $fwmss_key ) {
 	delete_metadata( 'user', 0, $fwmss_key, '', true );
 }

@@ -3,7 +3,7 @@
  * Plugin Name:       FWM Security – Malware Scanner, Login Protection & 2FA
  * Plugin URI:        https://fixwpmalware.com/fwm-security/
  * Description:       Free WordPress security plugin: malware scanner, firewall with country blocking, login protection, two-factor login, reCAPTCHA, security headers, SSL fix and update control. Built by Fix WP Malware.
- * Version:           1.6.4
+ * Version:           1.7.0
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            Fix WP Malware
@@ -15,7 +15,7 @@
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
-// Another copy of FWM Security is already running (for example the GitHub and the WordPress.org version): do not load twice.
+// Another copy of FWM Security is already running (for example in another folder): do not load twice.
 if ( defined( 'FWMSS_VER' ) ) {
 	add_action(
 		'admin_notices',
@@ -27,7 +27,7 @@ if ( defined( 'FWMSS_VER' ) ) {
 	return;
 }
 
-define( 'FWMSS_VER', '1.6.4' );
+define( 'FWMSS_VER', '1.7.0' );
 define( 'FWMSS_FILE', __FILE__ );
 define( 'FWMSS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FWMSS_URL', plugin_dir_url( __FILE__ ) );
@@ -256,22 +256,22 @@ require_once FWMSS_DIR . 'includes/class-captcha.php';
 require_once FWMSS_DIR . 'includes/class-limiter.php';
 require_once FWMSS_DIR . 'includes/class-2fa.php';
 require_once FWMSS_DIR . 'includes/class-ssl.php';
-require_once FWMSS_DIR . 'includes/class-updates.php';
 require_once FWMSS_DIR . 'includes/class-firewall.php';
 require_once FWMSS_DIR . 'includes/class-scanner.php';
-if ( file_exists( FWMSS_DIR . 'includes/updates-all.php' ) ) {
-	require_once FWMSS_DIR . 'includes/updates-all.php'; // Client build only.
-}
-if ( file_exists( FWMSS_DIR . 'includes/github-updater.php' ) ) {
-	require_once FWMSS_DIR . 'includes/github-updater.php'; // Client build only.
-}
+// @client-only-start
+require_once FWMSS_DIR . 'includes/class-updates.php';
+require_once FWMSS_DIR . 'includes/github-updater.php';
+if ( is_admin() ) { require_once FWMSS_DIR . 'includes/class-updates-admin.php'; }
+// @client-only-end
 if ( is_admin() ) {
 	require_once FWMSS_DIR . 'includes/class-admin.php';
 }
 
 FWMSS::upgrade();
 FWMSS_SSL::init();
+// @client-only-start
 FWMSS_Updates::init();
+// @client-only-end
 FWMSS_Hardening::init();
 FWMSS_Headers::init();
 FWMSS_Login_URL::init();
@@ -297,6 +297,8 @@ register_activation_hook( __FILE__, function () {
 register_deactivation_hook( __FILE__, function () {
 	FWMSS_Htaccess::remove();
 	FWMSS_Firewall::deactivate();
+	// @client-only-start
 	FWMSS_Login_URL::reset_404();
+	// @client-only-end
 	FWMSS_Scanner::stop();
 } );

@@ -8,6 +8,10 @@ Free WordPress security plugin by [Fix WP Malware](https://fixwpmalware.com/): m
 
 Install it in WordPress: Plugins > Add New > Upload Plugin. After that, new versions show up as normal WordPress updates.
 
+## Two versions from one source
+
+`bin/build.sh` makes the client zip and the WordPress.org zip. Code between `@client-only-start` and `@client-only-end` is removed from the WordPress.org zip, and so are the files named in that script: WordPress.org does not allow update control or data from other servers.
+
 ## Releasing a new version
 
 1. Change the version in `fwm-security-shield.php` (the `Version:` header and `FWMSS_VER`) and `Stable tag:` in `readme.txt`. Add a changelog entry.

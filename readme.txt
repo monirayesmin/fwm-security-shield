@@ -4,7 +4,7 @@ Tags: security, malware scanner, firewall, two-factor, login
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.6.4
+Stable tag: 1.7.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -57,12 +57,14 @@ FWM Security is a free WordPress security plugin that brings the fixes we apply 
 * Works behind proxies, CDNs and Cloudflare without redirect loops.
 * Update site address (URL): replace any old URL with a new one across the whole database. Works with any page builder (Elementor, Divi, WPBakery, Beaver Builder, Bricks, Oxygen, the block editor) and is safe for serialized data and JSON. Includes a test run that changes nothing.
 
+<!-- @client-only-start -->
 = Update control =
 * Allow or block updates for WordPress core, each plugin and each theme.
 * Block all plugin or all theme updates with one switch.
 * Turn WordPress's own auto-update on or off for each item.
 * Blocked items show no update in WordPress and are never auto-updated.
 
+<!-- @client-only-end -->
 = Hardening =
 * Block XML-RPC, hide the WordPress version, hide the REST API user list, block author scans.
 * Block readme.html, license.txt and wp-config-sample.php.
@@ -106,27 +108,36 @@ Yes. After saving, the plugin clears LiteSpeed Cache, WP Rocket, W3 Total Cache 
 
 == External services ==
 
+This plugin has no tracking and sends no usage data. It contacts these services, and only for the features named here.
+
 = Google reCAPTCHA =
-Used to tell humans and bots apart on the login, lost password, registration, contact and comment forms. It is off by default and only runs after you turn it on and enter your own reCAPTCHA keys.
+Google reCAPTCHA v2 tells humans and bots apart on the login, lost password, registration, contact and comment forms. It is off by default. It only runs after you turn it on and enter your own reCAPTCHA keys.
 
-* When a visitor opens one of those forms, the reCAPTCHA script is loaded from google.com.
-* When the form is sent, the reCAPTCHA response token, your secret key and the visitor's IP address are sent to https://www.google.com/recaptcha/api/siteverify to check the answer.
+* When a visitor opens one of those forms, the visitor's browser loads the reCAPTCHA script from https://www.google.com/recaptcha/api.js. Google then receives the visitor's IP address and browser data.
+* When the form is sent, your site sends the reCAPTCHA answer, your secret key and the visitor's IP address to https://www.google.com/recaptcha/api/siteverify to check the answer.
 
-Google's terms of service: https://policies.google.com/terms
-Google's privacy policy: https://policies.google.com/privacy
+This service is provided by Google: [terms of service](https://policies.google.com/terms), [privacy policy](https://policies.google.com/privacy).
 
-= WordPress.org =
-When you start a malware scan, the plugin loads the official checksums of WordPress and of your wordpress.org plugins, this plugin included. It sends the WordPress version and language to api.wordpress.org, and the names and versions of those plugins to downloads.wordpress.org.
-Privacy policy: https://wordpress.org/about/privacy/
+= WordPress.org checksums =
+The malware scanner compares your files with the official copies. This only happens when you start a malware scan.
 
-= Your own site and Fix WP Malware =
-The SSL check in the one-click fix sends one request from your site to its own https address. No data goes to anyone else.
+* The WordPress version and language of your site are sent to https://api.wordpress.org/core/checksums/1.0/.
+* The folder names and versions of your installed plugins, this plugin included, are sent to https://downloads.wordpress.org/plugin-checksums/.
 
-The "Check SSL" button on the SSL & HTTPS screen is a plain link that opens https://fixwpmalware.com/ssl-certificate-checker/ with your site address in a new tab. Nothing is sent unless you click it.
+No other data is sent by the plugin. As with every request, WordPress adds its usual user agent, which holds the WordPress version and your site address. This service is provided by WordPress.org: [about WordPress.org](https://wordpress.org/about/), [privacy policy](https://wordpress.org/about/privacy/).
 
-The "Get this fixed" and "Get a full scan" buttons are plain links to fixwpmalware.com. Nothing is sent unless you click them.
+<!-- @client-only-start -->
+= GitHub =
+The client version from GitHub loads its updates, the checksums of its own files, a list of extra malware patterns and the DB-IP country database from the public repository https://github.com/monirayesmin/fwm-security-shield. The pictures in the "View details" popup come from there too. No data about your site is sent, only the normal request with the IP address of your server or browser.
 
-The "Test this site with the free scanner" button on the plugin's overview screen is a plain link that opens https://fixwpmalware.com/free-website-security-scan/ with your site address in a new tab. Nothing is sent unless you click it.
+This service is provided by GitHub: [terms of service](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service), [privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+
+<!-- @client-only-end -->
+= Requests to your own site =
+The SSL check opens your own https address once. A running malware scan calls your own wp-cron.php, so the scan goes on when you close the page. No data goes to anyone else.
+
+= Links to fixwpmalware.com =
+"Get this fixed", "Get a full scan", "Check SSL" and "Test this site with the free scanner" are plain links that open fixwpmalware.com in a new tab. Nothing is sent unless you click. "Check SSL" and "Test this site with the free scanner" then pass on your site address, so the checker knows which site to test.
 
 == Credits ==
 
@@ -145,6 +156,19 @@ QR codes are drawn in the browser with qrcode-generator by Kazuhiko Arase (MIT l
 
 == Changelog ==
 
+= 1.7.0 =
+* Security: "Update site address (URL)" now accepts plain site addresses only. Quotes, brackets and other characters that could change your pages are refused.
+* Security: downloaded checksum lists are checked before they are saved. The two-factor form has an extra check.
+* Malware scan: finds plugin, theme and uploads folders that were moved or renamed, also outside the WordPress folder.
+* Malware scan: news articles that link to a story about porn are no longer reported as spam. Links to spam domains with harmless link text, and hidden casino links, are now found.
+* Malware scan: spam comments that WordPress already holds back (spam, trash, pending) are not reported. They are not visible on your site.
+* Mixed content fixer: uses WordPress's own page filter in WordPress 6.9 and later. Older versions fix the links in content, scripts, styles and images.
+* Custom login URL: the 404 page also works on sites with plain permalinks.
+<!-- @client-only-start -->
+* The View details popup on the Plugins screen shows the description, FAQ, screenshots and changelog.
+<!-- @client-only-end -->
+
+<!-- @client-only-start -->
 = 1.6.4 =
 * Malware scan: script files of your own site with a version in the address, such as script.js?v=2, are no longer reported as a script from another site.
 
@@ -276,3 +300,4 @@ Adds update control and a choice of redirect method.
 
 = 1.1.0 =
 Adds the one-click SSL fix and the database URL replace tool.
+<!-- @client-only-end -->
