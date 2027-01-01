@@ -19,12 +19,46 @@ copy() {
 
 # Client build: add "Update URI" so WordPress asks GitHub for updates.
 copy "$OUT/client"
-sed -i "s#^\( \* Version: .*\)#\1\n * Update URI:        https://github.com/${REPO}#" "$OUT/client/fwm-security-shield/fwm-security-shield.php"
+REPO="$REPO" perl -0pi -e 's#^( \* Version: .*)#$1\n * Update URI:        https://github.com/$ENV{REPO}#m' "$OUT/client/fwm-security-shield/fwm-security-shield.php"
 grep -q "Update URI:        https://github.com/${REPO}" "$OUT/client/fwm-security-shield/fwm-security-shield.php"
 
-# WordPress.org build: remove client-only files.
+# WordPress.org build: no client-only files.
 copy "$OUT/wporg"
-rm -f "$OUT/wporg/fwm-security-shield/includes/updates-all.php" "$OUT/wporg/fwm-security-shield/includes/github-updater.php"
+(cd "$OUT/wporg/fwm-security-shield/includes" && rm class-updates.php class-updates-admin.php github-updater.php)
+
+# Parts marked "@client-only": removed from the WordPress.org build. The client build only loses the marker lines.
+python3 - "$OUT" <<'PY'
+import os, re, sys
+START, END = "@client-only-start", "@client-only-end"
+for build in ("client", "wporg"):
+    for d, _, names in os.walk(os.path.join(sys.argv[1], build)):
+        for n in names:
+            if not n.endswith((".php", ".js", ".css", ".txt")):
+                continue
+            p = os.path.join(d, n)
+            s = open(p, encoding="utf-8").read()
+            out, inside = [], False
+            for line in s.splitlines(True):
+                if START in line:
+                    assert not inside, p
+                    inside = True
+                elif END in line:
+                    assert inside, p
+                    inside = False
+                elif build == "client" or not inside:
+                    out.append(line)
+            assert not inside, p
+            t = "".join(out)
+            if build == "wporg":
+                if n in ("fwm-security-shield.php", "readme.txt"):
+                    t, k = re.subn(r"SSL fix and update control\.", "and SSL fix.", t)
+                    assert k == 1, p
+                bad = re.search(r"client|github|FWMSS_Updates|auto_update|site_transient_update|update control", t, re.I)
+                if bad and n != "qrcode.js":
+                    sys.exit("client-only text left in %s: %s" % (p, t[max(0, bad.start() - 60):bad.end() + 60]))
+            if t != s:
+                open(p, "w", encoding="utf-8").write(t)
+PY
 
 # WordPress.org does not allow loading data files from other servers, so the country database ships with that build.
 mkdir -p "$OUT/wporg/fwm-security-shield/geo"
