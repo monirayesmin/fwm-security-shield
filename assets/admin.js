@@ -1,7 +1,7 @@
 /* FWM Security admin: SSL fix and URL replace. */
 ( function () {
 	'use strict';
-	// Sub-menus inside a tab (Login, Updates).
+	// Sub-menus inside a tab.
 	document.querySelectorAll( '.fwmss-subnav' ).forEach( function ( nav ) {
 		var links = nav.querySelectorAll( 'a[data-pane]' );
 		var root = nav.parentNode;
@@ -46,6 +46,7 @@
 		} );
 	}
 
+	// @client-only-start
 	// Updates: a blocked item cannot update by itself.
 	document.querySelectorAll( '.fwmss-upd' ).forEach( function ( table ) {
 		var all = table.parentNode.querySelector( 'input[name^="upd_all_"]' );
@@ -64,6 +65,7 @@
 		if ( all ) { all.addEventListener( 'change', sync ); }
 		sync();
 	} );
+	// @client-only-end
 
 	var d = window.FWMSS;
 	if ( ! d ) {
