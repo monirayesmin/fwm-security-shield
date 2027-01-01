@@ -209,7 +209,12 @@ class FWMSS_Firewall {
 		}
 		$msg = trim( (string) FWMSS::opt( 'fw_message' ) );
 		if ( '' === $msg ) { $msg = 'Access denied.'; }
-		echo '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Access denied</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,sans-serif;background:#f4f7fb;color:#1d2327}.b{text-align:center;padding:40px 24px}.i{font-size:46px}.t{font-size:22px;font-weight:700;margin:10px 0 6px}.m{color:#50575e}.f{color:#a7aaad;font-size:12px;margin-top:18px}</style></head><body><div class="b"><div class="i">&#128683;</div><div class="t">Access denied</div><div class="m">' . esc_html( $msg ) . '</div><div class="f">Protected by FWM Security</div></div></body></html>';
+		echo '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Access denied</title></head>';
+		echo '<body style="margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,sans-serif;background:#f4f7fb;color:#1d2327"><div style="text-align:center;padding:40px 24px"><div style="font-size:46px">&#128683;</div><div style="font-size:22px;font-weight:700;margin:10px 0 6px">Access denied</div><div style="color:#50575e">' . esc_html( $msg ) . '</div>';
+		// @client-only-start
+		echo '<div style="color:#a7aaad;font-size:12px;margin-top:18px">Protected by FWM Security</div>';
+		// @client-only-end
+		echo '</div></body></html>';
 		exit;
 	}
 
@@ -288,9 +293,11 @@ class FWMSS_Firewall {
 		return array( 'installed' => $ok, 'updated' => (int) get_option( 'fwmss_geo_updated', 0 ) );
 	}
 
-	/** The WordPress.org build brings the country files along, the client build downloads them. Returns true or an error message. */
+	/** Puts the country database in the uploads folder. Returns true or an error message. */
 	public static function download_geo() {
+		// @client-only-start
 		if ( ! function_exists( 'download_url' ) ) { require_once ABSPATH . 'wp-admin/includes/file.php'; }
+		// @client-only-end
 		$dir = self::geo_dir();
 		if ( ! wp_mkdir_p( $dir ) ) { return 'Could not create ' . $dir; }
 		if ( ! file_exists( $dir . 'index.php' ) ) { file_put_contents( $dir . 'index.php', "<?php\n// Silence.\n" ); } // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
@@ -299,12 +306,14 @@ class FWMSS_Firewall {
 			$local = FWMSS_DIR . 'geo/dbip-' . $v . '.dat';
 			if ( is_readable( $local ) ) {
 				$bin = file_get_contents( $local ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+			// @client-only-start
 			} elseif ( defined( 'FWMSS_GEO_URL' ) ) {
 				$tmp = download_url( FWMSS_GEO_URL . 'dbip-' . $v . '.bin.gz', 120 );
 				if ( is_wp_error( $tmp ) ) { return 'Download failed: ' . $tmp->get_error_message(); }
 				$raw = file_get_contents( $tmp ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 				wp_delete_file( $tmp );
 				$bin = $raw ? @gzdecode( $raw ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- bad data returns false.
+			// @client-only-end
 			} else {
 				return 'The country database is missing. Please reinstall the plugin.';
 			}

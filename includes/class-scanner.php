@@ -6,8 +6,7 @@
  * 2. Plugins from wordpress.org are compared with their official checksums.
  * 3. Everything else (premium plugins, themes, uploads, root) is checked with malware patterns.
  * 4. The database is checked for injected scripts, spam and unknown admins.
- * 5. This plugin's own files are compared with the checksums of its GitHub release.
- * Patterns are built in and can be extended from the plugin's GitHub repository.
+ * 5. This plugin's own files are compared with the checksums of its official release.
  */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
@@ -56,8 +55,70 @@ class FWMSS_Scanner {
 		return $d;
 	}
 
+	/* ---------------------------------------------------------- folders */
+
+	/** Short name of a file: its path below the WordPress folder, or the full path when it is stored somewhere else. */
 	private static function rel( $path ) {
-		return ltrim( str_replace( wp_normalize_path( ABSPATH ), '', wp_normalize_path( $path ) ), '/' );
+		$path = untrailingslashit( wp_normalize_path( $path ) );
+		$root = trailingslashit( wp_normalize_path( ABSPATH ) );
+		return 0 === strpos( $path . '/', $root ) ? (string) substr( $path, strlen( $root ) ) : $path;
+	}
+
+	/** Full path of a short name made by rel(). */
+	private static function abs( $rel ) {
+		return preg_match( '#^(/|[A-Za-z]:/)#', $rel ) ? $rel : ABSPATH . $rel;
+	}
+
+	/**
+	 * Where this site keeps its folders. WordPress lets every one of them be moved or renamed, also out of the WordPress folder.
+	 *
+	 * @return array<string,string[]> Short names by kind: content, plugins, mu, themes, uploads.
+	 */
+	private static function places() {
+		static $out = null;
+		if ( null !== $out ) { return $out; }
+		global $wp_theme_directories;
+		$up      = wp_upload_dir( null, false );
+		$uploads = array( $up['basedir'] );
+		if ( is_multisite() && ! is_main_site() ) {
+			switch_to_blog( get_main_site_id() ); // The uploads of all sites are below the folder of the main site.
+			$up        = wp_upload_dir( null, false );
+			$uploads[] = $up['basedir'];
+			restore_current_blog();
+		}
+		$out = array(
+			'content' => array( WP_CONTENT_DIR ),
+			'plugins' => array( WP_PLUGIN_DIR ),
+			'mu'      => array( WPMU_PLUGIN_DIR ),
+			'themes'  => array_merge( array( get_theme_root() ), (array) $wp_theme_directories ),
+			'uploads' => $uploads,
+		);
+		foreach ( $out as $kind => $dirs ) { $out[ $kind ] = array_values( array_unique( array_map( array( __CLASS__, 'rel' ), $dirs ) ) ); }
+		return $out;
+	}
+
+	/** Is this file in one of the site's folders of this kind? */
+	private static function is_in( $rel, $kind ) {
+		return self::in_dirs( $rel, self::places()[ $kind ] );
+	}
+
+	/**
+	 * Folders to scan: the WordPress folder, and every content, plugin, theme or uploads folder that is not below it
+	 * (moved by a setting, or a link to another disk).
+	 *
+	 * @return array<string,string> Path => real path.
+	 */
+	private static function roots() {
+		$out = array( untrailingslashit( wp_normalize_path( ABSPATH ) ) => untrailingslashit( wp_normalize_path( (string) realpath( ABSPATH ) ) ) );
+		foreach ( self::places() as $dirs ) {
+			foreach ( $dirs as $d ) {
+				$real = is_dir( self::abs( $d ) ) ? untrailingslashit( wp_normalize_path( (string) realpath( self::abs( $d ) ) ) ) : '';
+				if ( '' === $real ) { continue; }
+				foreach ( $out as $seen ) { if ( 0 === strpos( $real . '/', $seen . '/' ) ) { continue 2; } }
+				$out[ self::abs( $d ) ] = $real;
+			}
+		}
+		return $out;
 	}
 
 	/* ---------------------------------------------------------- patterns */
@@ -82,84 +143,107 @@ class FWMSS_Scanner {
 			array( 'htaccess-redir', 'Spam redirect in .htaccess', '#RewriteCond\s+%\{HTTP_(REFERER|USER_AGENT)\}[^\n]*(google|bing|yahoo|android|iphone)[^\n]*\n[^\n]*RewriteRule[^\n]*https?://#i', 'critical', 'htaccess' ),
 			array( 'htaccess-php', '.htaccess makes images run as PHP', '#(AddHandler|AddType|SetHandler)[^\n]*(php|x-httpd)[^\n]*(\.jpg|\.png|\.gif|\.ico|\.txt)#i', 'critical', 'htaccess' ),
 		);
-		if ( ! defined( 'FWMSS_SIG_URL' ) ) { return $sig; } // Only the client build loads extra patterns.
-		$remote = get_transient( 'fwmss_remote_sigs' );
-		if ( false === $remote ) {
-			$remote = array();
-			$r      = wp_remote_get( FWMSS_SIG_URL, array( 'timeout' => 8, 'user-agent' => 'FWM-Security/' . FWMSS_VER ) );
-			if ( ! is_wp_error( $r ) && 200 === wp_remote_retrieve_response_code( $r ) ) {
-				$j = json_decode( wp_remote_retrieve_body( $r ), true );
-				if ( is_array( $j ) && isset( $j['signatures'] ) && is_array( $j['signatures'] ) ) {
-					foreach ( $j['signatures'] as $s ) {
-						if ( ! isset( $s['id'], $s['name'], $s['re'] ) ) { continue; }
-						if ( false === @preg_match( $s['re'], '' ) ) { continue; } // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- skip broken patterns.
-						$remote[] = array( (string) $s['id'], (string) $s['name'], (string) $s['re'], 'suspicious' === ( $s['sev'] ?? '' ) ? 'suspicious' : 'critical', (string) ( $s['ext'] ?? 'php' ) );
-					}
-				}
-			}
-			set_transient( 'fwmss_remote_sigs', $remote, DAY_IN_SECONDS );
-		}
-		return array_merge( $sig, $remote );
+		// @client-only-start
+		$sig = array_merge( $sig, FWMSS_GitHub_Updater::signatures() );
+		// @client-only-end
+		return $sig;
 	}
 
 	/* ---------------------------------------------------------- checksums */
 
+	/**
+	 * Keeps only real file names and real checksums from a downloaded list. Everything else is dropped before it is saved.
+	 *
+	 * @param mixed  $list   File => checksum, or a list of checksums.
+	 * @param int    $len    Length of a checksum: 32 for MD5, 64 for SHA-256.
+	 * @param string $prefix Put before every file name.
+	 * @return array<string,string[]>
+	 */
+	private static function clean_sums( $list, $len, $prefix = '' ) {
+		$out = array();
+		foreach ( is_array( $list ) ? $list : array() as $file => $sums ) {
+			$file = wp_check_invalid_utf8( (string) $file );
+			if ( '' === $file || 0 !== validate_file( $file ) || preg_match( '/[\x00-\x1f<>"\\\\]/', $file ) ) { continue; }
+			$keep = array();
+			foreach ( (array) $sums as $h ) {
+				if ( is_string( $h ) && strlen( $h ) === $len && ctype_xdigit( $h ) ) { $keep[] = strtolower( $h ); }
+			}
+			if ( $keep ) { $out[ $prefix . $file ] = $keep; }
+		}
+		return $out;
+	}
+
+	/** Loads a JSON list. Null when that did not work. */
+	private static function load_json( $url, $args ) {
+		$r = wp_remote_get( $url, $args );
+		if ( is_wp_error( $r ) || 200 !== (int) wp_remote_retrieve_response_code( $r ) ) { return null; }
+		$j = json_decode( wp_remote_retrieve_body( $r ), true );
+		return is_array( $j ) ? $j : null;
+	}
+
+	/** Official MD5 sums of the WordPress core files. */
 	private static function core_sums() {
 		global $wp_version, $wp_local_package;
 		$locale = isset( $wp_local_package ) ? $wp_local_package : 'en_US';
 		foreach ( array_unique( array( $locale, 'en_US' ) ) as $loc ) {
-			$r = wp_remote_get( 'https://api.wordpress.org/core/checksums/1.0/?' . http_build_query( array( 'version' => $wp_version, 'locale' => $loc ) ), array( 'timeout' => 20 ) );
-			if ( is_wp_error( $r ) ) { continue; }
-			$j = json_decode( wp_remote_retrieve_body( $r ), true );
-			if ( ! empty( $j['checksums'] ) && is_array( $j['checksums'] ) ) {
-				return isset( $j['checksums'][ $wp_version ] ) ? $j['checksums'][ $wp_version ] : $j['checksums'];
-			}
+			$j = self::load_json( 'https://api.wordpress.org/core/checksums/1.0/?' . http_build_query( array( 'version' => $wp_version, 'locale' => $loc ) ), array( 'timeout' => 20 ) );
+			if ( empty( $j['checksums'] ) || ! is_array( $j['checksums'] ) ) { continue; }
+			$sums = self::clean_sums( isset( $j['checksums'][ $wp_version ] ) ? $j['checksums'][ $wp_version ] : $j['checksums'], 32 );
+			if ( $sums ) { return $sums; }
 		}
 		return array();
 	}
 
-	/** Official md5 sums of wordpress.org plugins, keyed by "plugins/slug/file". */
+	/** Official MD5 sums of wordpress.org plugins, keyed by the short name of the file. */
 	private static function plugin_sums() {
 		if ( ! function_exists( 'get_plugins' ) ) { require_once ABSPATH . 'wp-admin/includes/plugin.php'; }
 		$out = array( 'sums' => array(), 'official' => array(), 'premium' => array() );
 		foreach ( get_plugins() as $file => $p ) {
 			$slug = dirname( $file );
 			if ( '.' === $slug || empty( $p['Version'] ) || basename( FWMSS_DIR ) === $slug ) { continue; }
-			$r = wp_remote_get( 'https://downloads.wordpress.org/plugin-checksums/' . rawurlencode( $slug ) . '/' . rawurlencode( $p['Version'] ) . '.json', array( 'timeout' => 15 ) );
-			$j = ( ! is_wp_error( $r ) && 200 === wp_remote_retrieve_response_code( $r ) ) ? json_decode( wp_remote_retrieve_body( $r ), true ) : null;
-			if ( empty( $j['files'] ) ) { $out['premium'][] = $slug; continue; }
+			$j    = self::load_json( 'https://downloads.wordpress.org/plugin-checksums/' . rawurlencode( $slug ) . '/' . rawurlencode( $p['Version'] ) . '.json', array( 'timeout' => 15 ) );
+			$md5  = array();
+			foreach ( isset( $j['files'] ) && is_array( $j['files'] ) ? $j['files'] : array() as $f => $h ) { $md5[ $f ] = isset( $h['md5'] ) ? $h['md5'] : array(); }
+			$sums = self::clean_sums( $md5, 32, self::rel( WP_PLUGIN_DIR . '/' . $slug ) . '/' );
+			if ( ! $sums ) { $out['premium'][] = $slug; continue; }
 			$out['official'][] = $slug;
-			foreach ( $j['files'] as $f => $h ) {
-				$md5 = is_array( $h['md5'] ) ? $h['md5'] : array( $h['md5'] );
-				$out['sums'][ 'wp-content/plugins/' . $slug . '/' . $f ] = $md5;
-			}
+			$out['sums']      += $sums;
 		}
 		return $out;
 	}
 
-	/** SHA-256 sums of this plugin's own release files: from GitHub (client build) or WordPress.org. Empty when they cannot be loaded. */
+	/** SHA-256 sums of this plugin's own release files. Empty when they cannot be loaded. */
 	private static function own_sums() {
-		if ( defined( 'FWMSS_OWN_URL' ) ) {
-			$url = sprintf( FWMSS_OWN_URL, rawurlencode( FWMSS_VER ) );
-		} else {
-			$url = 'https://downloads.wordpress.org/plugin-checksums/' . rawurlencode( basename( FWMSS_DIR ) ) . '/' . rawurlencode( FWMSS_VER ) . '.json';
-		}
-		$r = wp_remote_get( $url, array( 'timeout' => 15, 'user-agent' => 'FWM-Security/' . FWMSS_VER ) ); // Without the site address.
-		if ( is_wp_error( $r ) || 200 !== (int) wp_remote_retrieve_response_code( $r ) ) { return array(); }
-		$j = json_decode( wp_remote_retrieve_body( $r ), true );
+		$url = 'https://downloads.wordpress.org/plugin-checksums/' . rawurlencode( basename( FWMSS_DIR ) ) . '/' . rawurlencode( FWMSS_VER ) . '.json';
+		// @client-only-start
+		$url = sprintf( FWMSS_OWN_URL, rawurlencode( FWMSS_VER ) );
+		// @client-only-end
+		$j = self::load_json( $url, array( 'timeout' => 15, 'user-agent' => 'FWM-Security/' . FWMSS_VER ) ); // Without the site address.
 		if ( ! isset( $j['version'], $j['files'] ) || FWMSS_VER !== $j['version'] || ! is_array( $j['files'] ) ) { return array(); }
-		$out = array();
-		foreach ( $j['files'] as $f => $h ) {
-			$out[ $f ] = is_array( $h ) && isset( $h['sha256'] ) ? (array) $h['sha256'] : (array) $h;
-		}
-		return $out;
+		$sha = array();
+		foreach ( $j['files'] as $f => $h ) { $sha[ $f ] = is_array( $h ) && isset( $h['sha256'] ) ? $h['sha256'] : $h; }
+		return self::clean_sums( $sha, 64 );
 	}
 
 	/* ---------------------------------------------------------- start */
 
 	/** Cache, backup and work folders: only code files are checked here. */
 	private static function code_only_dirs() {
-		return array( 'wp-content/cache', 'wp-content/litespeed', 'wp-content/upgrade', 'wp-content/ai1wm-backups', 'wp-content/updraft', 'wp-content/backups-dup-lite', 'wp-content/uploads/fwmss-scan', 'wp-content/uploads/fwmss-geo', 'node_modules', '.git' );
+		$p   = self::places();
+		$out = array( 'node_modules', '.git' );
+		foreach ( array( 'cache', 'litespeed', 'upgrade', 'ai1wm-backups', 'updraft', 'backups-dup-lite' ) as $d ) { $out[] = $p['content'][0] . '/' . $d; }
+		foreach ( $p['uploads'] as $u ) { array_push( $out, $u . '/fwmss-scan', $u . '/fwmss-geo' ); }
+		return $out;
+	}
+
+	/** The same folders as they appear at the end of a web address. */
+	private static function code_only_urls() {
+		$up      = wp_upload_dir( null, false );
+		$content = basename( (string) wp_parse_url( content_url(), PHP_URL_PATH ) );
+		$uploads = basename( (string) wp_parse_url( $up['baseurl'], PHP_URL_PATH ) );
+		$out     = array( 'node_modules', '.git', $uploads . '/fwmss-scan', $uploads . '/fwmss-geo' );
+		foreach ( array( 'cache', 'litespeed', 'upgrade', 'ai1wm-backups', 'updraft', 'backups-dup-lite' ) as $d ) { $out[] = $content . '/' . $d; }
+		return $out;
 	}
 
 	private static function in_dirs( $rel, $dirs ) {
@@ -167,13 +251,14 @@ class FWMSS_Scanner {
 		return false;
 	}
 
-	/** Iterator over the files below a folder. Links are not followed. */
+	/** Iterator over the files below a folder. Links are not followed. The WordPress folder itself ('') is a root of its own. */
 	private static function walk( $root, $skip ) {
 		return new RecursiveIteratorIterator(
 			new RecursiveCallbackFilterIterator(
 				new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ),
 				function ( $f ) use ( $skip ) {
-					return ! $f->isLink() && ! self::in_dirs( self::rel( $f->getPathname() ), $skip );
+					$rel = self::rel( $f->getPathname() );
+					return ! $f->isLink() && '' !== $rel && ! self::in_dirs( $rel, $skip );
 				}
 			),
 			RecursiveIteratorIterator::LEAVES_ONLY,
@@ -213,15 +298,17 @@ class FWMSS_Scanner {
 		$n    = 0;
 		$skip = self::code_only_dirs();
 		$note = array();
-		foreach ( self::walk( ABSPATH, $skip ) as $f ) {
-			if ( ! $f->isFile() ) { continue; }
-			fwrite( $fh, self::rel( $f->getPathname() ) . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
-			$n++;
+		foreach ( array_keys( self::roots() ) as $root ) {
+			foreach ( self::walk( $root, $skip ) as $f ) {
+				if ( ! $f->isFile() ) { continue; }
+				fwrite( $fh, self::rel( $f->getPathname() ) . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
+				$n++;
+			}
 		}
 		$t0 = microtime( true );
 		foreach ( $skip as $s ) {
-			if ( ! is_dir( ABSPATH . $s ) || is_link( ABSPATH . $s ) ) { continue; }
-			foreach ( self::walk( ABSPATH . $s, array() ) as $f ) {
+			if ( ! is_dir( self::abs( $s ) ) || is_link( self::abs( $s ) ) ) { continue; }
+			foreach ( self::walk( self::abs( $s ), array() ) as $f ) {
 				if ( microtime( true ) - $t0 > 20 ) { $note[ $s ] = $s; break; } // A page cache can hold a million files.
 				if ( ! $f->isFile() || ( ! in_array( strtolower( $f->getExtension() ), self::PHP_EXT, true ) && '.htaccess' !== $f->getFilename() ) ) { continue; }
 				fwrite( $fh, self::rel( $f->getPathname() ) . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
@@ -506,7 +593,7 @@ class FWMSS_Scanner {
 	 */
 	private static function add( &$job, $sev, $where, $what, $snip = '', $layer = '', $hash = null, $legacy = '', $sha = null, $post = 0 ) {
 		if ( null === $hash ) {
-			$abs  = ABSPATH . $where;
+			$abs  = self::abs( $where );
 			$file = ! in_array( $layer, array( 'database', 'admin' ), true ) && is_file( $abs );
 			$hash = $file ? (string) md5_file( $abs ) : md5( (string) $snip );
 			$sha  = $file ? (string) hash_file( 'sha256', $abs ) : hash( 'sha256', (string) $snip );
@@ -774,7 +861,7 @@ class FWMSS_Scanner {
 		$m  = (string) $f['m'];
 		$l  = isset( $f['l'] ) ? (string) $f['l'] : '';
 		$is = function ( $start ) use ( $m ) { return 0 === strpos( $m, $start ); };
-		$o  = array( 'a' => 0, 'f' => ABSPATH . $w );
+		$o  = array( 'a' => 0, 'f' => self::abs( $w ) );
 
 		if ( self::is_admin_finding( $f ) ) {
 			return array(
@@ -803,11 +890,11 @@ class FWMSS_Scanner {
 		}
 
 		// Files.
-		if ( 0 === strpos( $w, 'wp-content/plugins/' ) || 0 === strpos( $w, 'wp-content/mu-plugins/' ) ) {
+		if ( self::is_in( $w, 'plugins' ) || self::is_in( $w, 'mu' ) ) {
 			$o['ty'] = __( 'Plugin file', 'fwm-security-shield' );
-		} elseif ( 0 === strpos( $w, 'wp-content/themes/' ) ) {
+		} elseif ( self::is_in( $w, 'themes' ) ) {
 			$o['ty'] = __( 'Theme file', 'fwm-security-shield' );
-		} elseif ( 0 === strpos( $w, 'wp-content/uploads/' ) ) {
+		} elseif ( self::is_in( $w, 'uploads' ) ) {
 			$o['ty'] = __( 'File in uploads', 'fwm-security-shield' );
 		} elseif ( 'cache' === $l ) {
 			$o['ty'] = __( 'File in a cache or backup folder', 'fwm-security-shield' );
@@ -858,7 +945,7 @@ class FWMSS_Scanner {
 			$o['t']  = __( 'Malware code in a cache or backup folder', 'fwm-security-shield' );
 			$o['de'] = __( 'This file contains code that hackers use. These folders are a common hiding place.', 'fwm-security-shield' );
 		} else {
-			$o['t']  = 0 === strpos( $w, 'wp-content/plugins/' ) ? __( 'Malware code found in a plugin file', 'fwm-security-shield' ) : ( 0 === strpos( $w, 'wp-content/themes/' ) ? __( 'Malware code found in a theme file', 'fwm-security-shield' ) : __( 'Malware code found in a file', 'fwm-security-shield' ) );
+			$o['t']  = self::is_in( $w, 'plugins' ) ? __( 'Malware code found in a plugin file', 'fwm-security-shield' ) : ( self::is_in( $w, 'themes' ) ? __( 'Malware code found in a theme file', 'fwm-security-shield' ) : __( 'Malware code found in a file', 'fwm-security-shield' ) );
 			$o['de'] = __( 'This file contains code that hackers often use. If you know this file and trust it, mark it as safe.', 'fwm-security-shield' );
 		}
 		return $o;
@@ -886,9 +973,10 @@ class FWMSS_Scanner {
 			$edit = $post ? (string) get_edit_post_link( $post->ID, 'raw' ) : '';
 			$hit  = $post ? $hit : 1;
 		} else {
-			$abs  = realpath( ABSPATH . $f['w'] );
-			$root = trailingslashit( wp_normalize_path( (string) realpath( ABSPATH ) ) );
-			if ( ! $abs || 0 !== strpos( wp_normalize_path( $abs ), $root ) || ! is_file( $abs ) || ! is_readable( $abs ) ) {
+			$abs = realpath( self::abs( $f['w'] ) );
+			$ok  = false;
+			foreach ( self::roots() as $root ) { $ok = $ok || ( $abs && 0 === strpos( wp_normalize_path( $abs ), $root . '/' ) ); }
+			if ( ! $ok || ! is_file( $abs ) || ! is_readable( $abs ) ) {
 				wp_send_json_error( array( 'message' => __( 'This file does not exist any more, or it cannot be read.', 'fwm-security-shield' ) ), 404 );
 			}
 			$text = (string) file_get_contents( $abs, false, null, 0, self::MAX_SIZE ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
@@ -916,7 +1004,8 @@ class FWMSS_Scanner {
 		$plug = isset( $sums['plugins'] ) ? $sums['plugins'] : array();
 		$own  = isset( $sums['own'] ) ? $sums['own'] : array();
 		$code_only = self::code_only_dirs();
-		$own_dir   = 'wp-content/plugins/' . basename( FWMSS_DIR ) . '/';
+		$own_dir   = self::rel( WP_PLUGIN_DIR . '/' . basename( FWMSS_DIR ) ) . '/';
+		$plug_dir  = self::rel( WP_PLUGIN_DIR ) . '/';
 		$sigs = self::signatures();
 		$fh   = fopen( $dir . 'files-' . $key . '.txt', 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
 		fseek( $fh, $job['offset'] );
@@ -925,7 +1014,7 @@ class FWMSS_Scanner {
 			$rel = rtrim( $line, "\n" );
 			$job['pos']++;
 			$job['now'] = $rel;
-			$abs = ABSPATH . $rel;
+			$abs = self::abs( $rel );
 			$ext   = strtolower( pathinfo( $rel, PATHINFO_EXTENSION ) );
 			$base  = strtolower( basename( $rel ) );
 			$isphp = in_array( $ext, self::PHP_EXT, true );
@@ -946,14 +1035,14 @@ class FWMSS_Scanner {
 				}
 				continue;
 			}
-			$in_core = 0 === strpos( $rel, 'wp-admin/' ) || 0 === strpos( $rel, 'wp-includes/' ) || ( false === strpos( $rel, '/' ) && 0 === strpos( $base, 'wp-' ) );
+			$in_core = 0 === strpos( $rel, 'wp-admin/' ) || 0 === strpos( $rel, WPINC . '/' ) || ( false === strpos( $rel, '/' ) && 0 === strpos( $base, 'wp-' ) );
 
 			// 1. Core checksums.
 			// Bundled themes and plugins (Twenty Twenty-Five, Akismet...) update on their own, so their files are
 			// pattern-scanned below instead of being compared with the copy that shipped with WordPress.
-			if ( $job['core_ok'] && isset( $core[ $rel ] ) && 0 !== strpos( $rel, 'wp-content/' ) ) {
+			if ( $job['core_ok'] && isset( $core[ $rel ] ) && ! self::is_in( $rel, 'content' ) ) {
 				$job['core_n']++;
-				if ( md5_file( $abs ) !== $core[ $rel ] && ( $isphp || in_array( $ext, array( 'js', 'html', 'htm' ), true ) ) ) {
+				if ( ! in_array( md5_file( $abs ), (array) $core[ $rel ], true ) && ( $isphp || in_array( $ext, array( 'js', 'html', 'htm' ), true ) ) ) {
 					$job['core_bad']++;
 					self::add( $job, 'critical', $rel, 'WordPress core file was changed. It does not match the official copy.', '', 'core' );
 				}
@@ -972,7 +1061,8 @@ class FWMSS_Scanner {
 			}
 
 			// 2. wordpress.org plugin checksums.
-			if ( preg_match( '#^wp-content/plugins/([^/]+)/#', $rel, $pm ) && isset( $official[ $pm[1] ] ) ) {
+			$in_plugin = 0 === strpos( $rel, $plug_dir ) ? strtok( substr( $rel, strlen( $plug_dir ) ), '/' ) : '';
+			if ( isset( $official[ $in_plugin ] ) ) {
 				if ( isset( $plug[ $rel ] ) ) {
 					if ( ( $isphp || 'js' === $ext ) && ! in_array( md5_file( $abs ), (array) $plug[ $rel ], true ) ) {
 						self::add( $job, 'critical', $rel, 'Plugin file was changed. It does not match the official copy on wordpress.org.', '', 'plugin' );
@@ -989,7 +1079,7 @@ class FWMSS_Scanner {
 			}
 
 			// 3. Uploads: PHP should never be here.
-			if ( 0 === strpos( $rel, 'wp-content/uploads/' ) && $isphp ) {
+			if ( $isphp && self::is_in( $rel, 'uploads' ) ) {
 				$hit = self::match_file( $abs, 'php', $sigs, $job, $rel );
 				if ( ! $hit && self::is_guard_file( $abs, $base ) ) { continue; }
 				self::add( $job, $hit ? 'critical' : 'suspicious', $rel, $hit ? 'PHP file in the uploads folder with malware code: ' . $hit[1] : 'PHP file inside the uploads folder. Uploads should only hold media.', $hit ? $hit[2] : '', 'uploads' );
@@ -1059,9 +1149,9 @@ class FWMSS_Scanner {
 		return $hit;
 	}
 
-	/** Wordfence keeps its malware patterns, encoded, in wp-content/wflogs. Those files end before the data starts, so nothing in it can run. */
+	/** Wordfence keeps its malware patterns, encoded, in the wflogs folder. Those files end before the data starts, so nothing in it can run. */
 	private static function is_wordfence_data( $rel, $abs, $type ) {
-		if ( 'php' !== $type || ! preg_match( '#^wp-content/wflogs/[a-z\-]+\.php$#', $rel ) ) { return false; }
+		if ( 'php' !== $type || self::places()['content'][0] . '/wflogs' !== dirname( $rel ) || ! preg_match( '/^[a-z\-]+\.php$/', basename( $rel ) ) ) { return false; }
 		$head = (string) file_get_contents( $abs, false, null, 0, 60 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 		return 0 === strpos( $head, "<?php exit('Access denied'); __halt_compiler(); ?>" );
 	}
@@ -1224,7 +1314,6 @@ class FWMSS_Scanner {
 	public static function match_value( $v, $table, $r = array() ) {
 		global $wpdb;
 		$strong = '#(eval\s*\(\s*(atob|String\.fromCharCode|unescape|base64_decode)|document\.write\s*\(\s*unescape|String\.fromCharCode\s*\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*\d+|base64_decode\s*\(|<script[^>]+src=[\'"]?https?://' . self::own_script() . '(?![^\'" >]*(google|gstatic|googletagmanager|facebook|cloudflare|jsdelivr|jquery|wp\.com|youtube|vimeo|hotjar|clarity\.ms|elementor|stripe|paypal|recaptcha)))#i';
-		$words  = '(?:viagra|cialis|levitra|kamagra|casino online|online casino|payday loans?|replica watches|porn|xxx videos)';
 
 		// Elementor keeps a text copy of each post for AI agents. Code examples in it are marked, not escaped.
 		if ( isset( $r['meta_key'] ) && '_elementor_agents_inline_cache' === $r['meta_key'] ) {
@@ -1249,20 +1338,54 @@ class FWMSS_Scanner {
 		}
 		if ( null !== $at ) { return array( 'critical', self::DB_CODE, self::snippet_at( $n, $at ) ); }
 
-		if ( $table !== $wpdb->options && preg_match( '#\b' . $words . '\b#i', $n ) ) {
-			$host = preg_quote( (string) preg_replace( '/^www\./', '', (string) wp_parse_url( home_url(), PHP_URL_HOST ) ), '#' );
-			$ext  = 'https?://(?!(?:www\.)?' . $host . '[/"\'\s:?\#]|(?:www\.)?' . $host . '$)';
-			$res  = array(
-				'#<[^>]+style\s*=\s*["\'][^"\']*(?:display\s*:\s*none|visibility\s*:\s*hidden|(?:left|top|text-indent)\s*:\s*-\d{3,}|font-size\s*:\s*[01](?:px)?\s*[;"\']|opacity\s*:\s*0\s*[;"\'])[^>]*>.{0,800}?\b' . $words . '\b#is',
-				'#<a\b[^>]*href\s*=\s*["\']?' . $ext . '[^>]*>(?:(?!</a>).){0,300}?\b' . $words . '\b#is',
-				'#\[url=["\']?' . $ext . '[^\]]*\][^\[]{0,200}\b' . $words . '\b#i',
-				'#' . $ext . '[^/\s"\'<>]*(?:viagra|cialis|levitra|kamagra|casino|payday-?loan|replica-?watch|porn)#i',
-			);
-			foreach ( $res as $re ) {
-				if ( preg_match( $re, $n, $m, PREG_OFFSET_CAPTURE ) ) { return array( 'suspicious', self::DB_SPAM, self::snippet_at( $n, $m[0][1] ) ); }
+		if ( $table !== $wpdb->options ) {
+			$at = self::spam_at( $n );
+			if ( null !== $at ) { return array( 'suspicious', self::DB_SPAM, self::snippet_at( $n, $at ) ); }
+		}
+		return null;
+	}
+
+	/**
+	 * Position of spam, or null. Clear spam words count in a link to another site or near hidden text. Words that news
+	 * articles use too (porn, casino) only count in hidden text, in the domain of a link, or as a typical spam phrase.
+	 */
+	private static function spam_at( $v ) {
+		$clear  = 'viagra|cialis|levitra|kamagra|casino online|online casino|payday loans?|replica watches|xxx videos';
+		$phrase = $clear . '|free porn|(?<!revenge )(?<!deepfake )(?<!child )porn (?:videos?|tube)';
+		$domain = 'viagra|(?<![a-z])cialis(?!t|m)|(?:buy|cheap|generic|order|get|best)cialis|(?<!provin|offi|finan|commer|spe|so)cialis(?![a-z])|cialis(?=online|pills?|pharm|price|generic|\d)|levitra|kamagra|casino|payday-?loan|replica-?watch|porn(?!ic)';
+		$host   = preg_quote( (string) preg_replace( '/^www\./', '', (string) wp_parse_url( home_url(), PHP_URL_HOST ) ), '#' );
+		$ext    = 'https?://(?!(?:www\.)?' . $host . '[/"\'\s:?\#]|(?:www\.)?' . $host . '$)';
+		$open   = '<([a-z][a-z0-9]*)\b[^>]*style\s*=\s*["\'][^"\']*(?:display\s*:\s*none|visibility\s*:\s*hidden|(?:left|top|text-indent)\s*:\s*-\d{3,}|font-size\s*:\s*[01](?:px)?\s*[;"\']|opacity\s*:\s*0\s*[;"\'])[^>]*>';
+		$res    = array(
+			'#' . $open . '.{0,800}?\b(?:' . $clear . ')\b#is',
+			'#<a\b[^>]*href\s*=\s*["\']?' . $ext . '[^>]*>(?:(?!</a>).){0,300}?\b(?:' . $phrase . ')\b#is',
+			'#\[url=["\']?' . $ext . '[^\]]*\][^\[]{0,200}\b(?:' . $phrase . ')\b#i',
+			'#' . $ext . '[^/\s"\'<>]*(?:' . $domain . ')#i',
+		);
+		foreach ( $res as $re ) {
+			if ( preg_match( $re, $v, $m, PREG_OFFSET_CAPTURE ) ) { return $m[0][1]; }
+		}
+		// Inside the hidden element itself, not in the visible text after it.
+		if ( preg_match( '#\b(?:porn|casinos?)\b#i', $v ) && preg_match_all( '#' . $open . '#i', $v, $all, PREG_OFFSET_CAPTURE ) ) {
+			foreach ( $all[0] as $k => $m ) {
+				if ( preg_match( '#\b(?:porn|casinos?)\b#i', self::element_text( $v, $m[1] + strlen( $m[0] ), $all[1][ $k ][0] ) ) ) { return $m[1]; }
 			}
 		}
 		return null;
+	}
+
+	/** What is inside an element, from just after its opening tag to its own closing tag (at most 20000 characters). */
+	private static function element_text( $v, $from, $tag ) {
+		if ( in_array( strtolower( $tag ), array( 'img', 'input', 'br', 'hr', 'source', 'link', 'meta', 'embed' ), true ) ) { return ''; }
+		$part  = substr( $v, $from, 20000 );
+		$depth = 1;
+		if ( preg_match_all( '#<(/?)' . $tag . '\b[^>]*>#i', $part, $all, PREG_OFFSET_CAPTURE ) ) {
+			foreach ( $all[0] as $k => $m ) {
+				$depth += '/' === $all[1][ $k ][0] ? -1 : 1;
+				if ( 0 === $depth ) { return substr( $part, 0, $m[1] ); }
+			}
+		}
+		return $part;
 	}
 
 	/**
@@ -1276,7 +1399,7 @@ class FWMSS_Scanner {
 			if ( '' !== $h ) { $hosts[ $h ] = preg_quote( $h, '#' ); }
 		}
 		if ( ! $hosts ) { return ''; }
-		$dirs = implode( '|', array_map( function ( $d ) { return preg_quote( $d, '#' ); }, self::code_only_dirs() ) );
+		$dirs = implode( '|', array_map( function ( $d ) { return preg_quote( $d, '#' ); }, self::code_only_urls() ) );
 		return '(?!(?:www\.)?(?:' . implode( '|', $hosts ) . ')(?::\d+)?/(?![^\'" >]*(?:' . $dirs . ')/)(?:[\w.~+-]+/)*[\w.~+-]+\.js(?:\?[\w.=&;%~+-]*)?[\'" >])';
 	}
 
@@ -1330,7 +1453,7 @@ class FWMSS_Scanner {
 
 	private static function step_db( $job, $t0 ) {
 		global $wpdb;
-		$like = array( '%<script%', '%eval(%', '%base64_decode%', '%fromCharCode%', '%viagra%', '%cialis%', '%casino%', '%payday%', '%levitra%', '%kamagra%', '%replica watches%', '%porn%', '%xxx videos%' );
+		$like = array( '%<script%', '%eval(%', '%base64_decode%', '%fromCharCode%', '%viagra%', '%cialis%', '%casino%', '%payday%', '%levitra%', '%kamagra%', '%replica%watch%', '%porn%', '%xxx videos%' );
 
 		// Never let one query run for minutes: MySQL 5.7+ and MariaDB limits, ignored where unsupported.
 		$wpdb->suppress_errors( true );
@@ -1377,7 +1500,7 @@ class FWMSS_Scanner {
 				$args[] = (int) $m['from'];
 				$args[] = (int) $m['to'];
 			}
-			$sql  = 'SELECT ' . ( $m['pk'] ? '`' . esc_sql( $m['pk'] ) . '` AS id, ' : '' ) . '`' . esc_sql( $col ) . '` AS v' . ( $table === $wpdb->options ? ', option_name, autoload' : '' ) . ( $table === $wpdb->posts ? ', post_type, post_status' : '' ) . ( $table === $wpdb->postmeta ? ', meta_key' : '' ) . ' FROM `' . esc_sql( $table ) . '` WHERE ' . $where . ( $m['pk'] ? ' ORDER BY `' . esc_sql( $m['pk'] ) . '`' : '' ) . ' LIMIT ' . (int) self::PAGE . ( $m['int'] ? '' : ' OFFSET ' . (int) $m['off'] );
+			$sql  = 'SELECT ' . ( $m['pk'] ? '`' . esc_sql( $m['pk'] ) . '` AS id, ' : '' ) . '`' . esc_sql( $col ) . '` AS v' . ( $table === $wpdb->options ? ', option_name, autoload' : '' ) . ( $table === $wpdb->posts ? ', post_type, post_status' : '' ) . ( $table === $wpdb->postmeta ? ', meta_key' : '' ) . ( $table === $wpdb->comments ? ', comment_approved' : '' ) . ' FROM `' . esc_sql( $table ) . '` WHERE ' . $where . ( $m['pk'] ? ' ORDER BY `' . esc_sql( $m['pk'] ) . '`' : '' ) . ' LIMIT ' . (int) self::PAGE . ( $m['int'] ? '' : ' OFFSET ' . (int) $m['off'] );
 			$rows = $wpdb->get_results( $wpdb->prepare( $sql, $args ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- built from DESCRIBE output and placeholders.
 			if ( null === $rows || '' !== $wpdb->last_error ) {
 				$job['skipped'][ $table ] = $table . ' (the server stopped a slow query, partly checked)';
@@ -1391,6 +1514,8 @@ class FWMSS_Scanner {
 				$v     = (string) $r['v'];
 				$label = $table . ( $table === $wpdb->options ? ' → ' . $r['option_name'] : ( isset( $r['id'] ) ? ' → ' . $col . ' (ID ' . $r['id'] . ( isset( $r['post_type'] ) ? ', ' . $r['post_type'] : '' ) . ')' : ' → ' . $col ) );
 				$hit   = self::match_value( $v, $table, $r );
+				// Spam comments that WordPress already holds back (spam, trash, waiting for approval) are not on the site. Code in them still counts.
+				if ( $hit && self::DB_SPAM === $hit[1] && isset( $r['comment_approved'] ) && '1' !== (string) $r['comment_approved'] ) { continue; }
 				if ( $hit && self::is_ai_record( $v, $table, $col, $r ) ) {
 					$job['ai_n'] = isset( $job['ai_n'] ) ? (int) $job['ai_n'] + 1 : 1;
 					continue;

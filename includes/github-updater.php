@@ -87,8 +87,8 @@ class FWMSS_GitHub_Updater {
 					'version' => preg_replace( '/[^0-9A-Za-z.\-]/', '', ltrim( (string) $j['version'], 'vV' ) ),
 					'package' => esc_url_raw( (string) $j['package'] ),
 					'url'     => isset( $j['url'] ) ? esc_url_raw( (string) $j['url'] ) : $host,
-					'notes'   => isset( $j['notes'] ) ? (string) $j['notes'] : '',
-					'date'    => isset( $j['date'] ) ? (string) $j['date'] : '',
+					'notes'   => isset( $j['notes'] ) && is_string( $j['notes'] ) ? sanitize_textarea_field( $j['notes'] ) : '',
+					'date'    => isset( $j['date'] ) && is_string( $j['date'] ) ? preg_replace( '/[^0-9TZ:+.\- ]/', '', $j['date'] ) : '',
 				);
 			}
 		}
@@ -126,7 +126,37 @@ class FWMSS_GitHub_Updater {
 	}
 
 	/**
-	 * "View details" popup on the Plugins screen.
+	 * Extra malware patterns from the public repository, loaded once a day. Every value is checked before it is saved.
+	 *
+	 * @return array[] Same form as FWMSS_Scanner::signatures().
+	 */
+	public static function signatures() {
+		$list = get_transient( 'fwmss_remote_sigs' );
+		if ( is_array( $list ) ) {
+			return $list;
+		}
+		$list = array();
+		$r    = wp_remote_get( FWMSS_SIG_URL, array( 'timeout' => 8, 'user-agent' => 'FWM-Security/' . FWMSS_VER ) );
+		$j    = ! is_wp_error( $r ) && 200 === (int) wp_remote_retrieve_response_code( $r ) ? json_decode( wp_remote_retrieve_body( $r ), true ) : null;
+		foreach ( isset( $j['signatures'] ) && is_array( $j['signatures'] ) ? $j['signatures'] : array() as $s ) {
+			if ( ! isset( $s['id'], $s['name'], $s['re'] ) || ! is_string( $s['id'] ) || ! is_string( $s['name'] ) || ! is_string( $s['re'] ) ) {
+				continue;
+			}
+			$id   = sanitize_key( $s['id'] );
+			$name = sanitize_text_field( $s['name'] );
+			$ext  = array_intersect( explode( ',', isset( $s['ext'] ) && is_string( $s['ext'] ) ? $s['ext'] : 'php' ), array( 'php', 'js', 'html', 'htaccess' ) );
+			// A pattern between # signs, at most 2000 characters, that PHP can use.
+			if ( '' === $id || '' === $name || ! $ext || strlen( $s['re'] ) > 2000 || ! preg_match( '/^#[^\x00-\x1f]+#[imsux]*$/D', $s['re'] ) || false === @preg_match( $s['re'], '' ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- skip broken patterns.
+				continue;
+			}
+			$list[] = array( $id, $name, $s['re'], isset( $s['sev'] ) && 'suspicious' === $s['sev'] ? 'suspicious' : 'critical', implode( ',', $ext ) );
+		}
+		set_transient( 'fwmss_remote_sigs', $list, DAY_IN_SECONDS );
+		return $list;
+	}
+
+	/**
+	 * "View details" popup on the Plugins screen, made from this plugin's readme.txt.
 	 *
 	 * @param false|object|array $result Result.
 	 * @param string             $action API action.
@@ -137,23 +167,85 @@ class FWMSS_GitHub_Updater {
 		if ( 'plugin_information' !== $action || ! isset( $args->slug ) || 'fwm-security-shield' !== $args->slug ) {
 			return $result;
 		}
-		$rel = self::release();
-		if ( ! $rel ) {
-			return $result;
+		$rel    = self::release();
+		$readme = is_readable( FWMSS_DIR . 'readme.txt' ) ? (string) file_get_contents( FWMSS_DIR . 'readme.txt' ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$parts  = array();
+		if ( preg_match_all( '/^== (.+?) ==\s*\n(.*?)(?=^== |\z)/ms', str_replace( "\r", '', $readme ), $all, PREG_SET_ORDER ) ) {
+			foreach ( $all as $m ) {
+				$parts[ $m[1] ] = trim( $m[2] );
+			}
 		}
+		$head = get_file_data( FWMSS_DIR . 'readme.txt', array( 'requires' => 'Requires at least', 'tested' => 'Tested up to', 'php' => 'Requires PHP' ) );
+		$pic  = 'https://raw.githubusercontent.com/' . self::repo() . '/v' . rawurlencode( FWMSS_VER ) . '/.wordpress-org/';
+
+		$sections = array();
+		foreach ( array( 'description' => 'Description', 'installation' => 'Installation', 'faq' => 'Frequently Asked Questions' ) as $key => $title ) {
+			if ( ! empty( $parts[ $title ] ) ) {
+				$sections[ $key ] = self::to_html( $parts[ $title ] );
+			}
+		}
+		if ( ! empty( $parts['Screenshots'] ) && preg_match_all( '/^(\d+)\. (.+)$/m', $parts['Screenshots'], $all, PREG_SET_ORDER ) ) {
+			$li = '';
+			foreach ( $all as $m ) {
+				$src = $pic . 'screenshot-' . (int) $m[1] . '.png';
+				$li .= '<li><a href="' . esc_url( $src ) . '"><img src="' . esc_url( $src ) . '" alt="' . esc_attr( $m[2] ) . '"></a><p>' . esc_html( $m[2] ) . '</p></li>';
+			}
+			$sections['screenshots'] = '<ol>' . $li . '</ol>';
+		}
+		$log = '';
+		if ( $rel && version_compare( $rel['version'], FWMSS_VER, '>' ) ) {
+			// Not installed yet, so this plugin's own readme does not have it.
+			$log = '= ' . $rel['version'] . " =\n" . ( '' !== trim( $rel['notes'] ) ? $rel['notes'] : 'New version.' ) . "\n\n";
+		}
+		$sections['changelog'] = self::to_html( $log . ( isset( $parts['Changelog'] ) ? $parts['Changelog'] : '' ) );
+
 		return (object) array(
 			'name'          => 'FWM Security – Malware Scanner, Login Protection & 2FA',
 			'slug'          => 'fwm-security-shield',
-			'version'       => $rel['version'],
+			'version'       => $rel ? $rel['version'] : FWMSS_VER,
 			'author'        => '<a href="https://fixwpmalware.com/fwm-security/">Fix WP Malware</a>',
 			'homepage'      => 'https://fixwpmalware.com/fwm-security/',
-			'download_link' => $rel['package'],
-			'last_updated'  => $rel['date'],
-			'requires_php'  => '7.4',
-			'sections'      => array(
-				'changelog' => wpautop( esc_html( '' !== trim( $rel['notes'] ) ? $rel['notes'] : 'Version ' . $rel['version'] ) ),
-			),
+			'download_link' => $rel ? $rel['package'] : '',
+			'last_updated'  => $rel ? $rel['date'] : '',
+			'requires'      => $head['requires'],
+			'tested'        => $head['tested'],
+			'requires_php'  => $head['php'],
+			'banners'       => array( 'low' => $pic . 'banner-772x250.png', 'high' => $pic . 'banner-1544x500.png' ),
+			'sections'      => $sections,
 		);
+	}
+
+	/**
+	 * The small part of the readme format that this plugin uses: headings, lists, code and links.
+	 *
+	 * @param string $text Readme text.
+	 * @return string HTML.
+	 */
+	private static function to_html( $text ) {
+		$out  = '';
+		$list = '';
+		foreach ( explode( "\n", $text ) as $line ) {
+			$line = trim( $line );
+			$kind = 0 === strpos( $line, '* ' ) || 0 === strpos( $line, '- ' ) ? 'ul' : ( preg_match( '/^\d+\. /', $line ) ? 'ol' : '' );
+			if ( '' !== $list && $kind !== $list ) {
+				$out .= '</' . $list . '>';
+				$list = '';
+			}
+			if ( '' === $line ) {
+				continue;
+			}
+			$is_head = preg_match( '/^= (.+) =$/', $line, $m );
+			$html    = esc_html( $is_head ? $m[1] : ( '' !== $kind ? preg_replace( '/^(\* |- |\d+\. )/', '', $line ) : $line ) );
+			$html    = preg_replace( '/`([^`]+)`/', '<code>$1</code>', $html );
+			$html    = make_clickable( $html );
+			if ( '' !== $kind ) {
+				$out .= ( $kind !== $list ? '<' . $kind . '>' : '' ) . '<li>' . $html . '</li>';
+				$list = $kind;
+			} else {
+				$out .= $is_head ? '<h4>' . $html . '</h4>' : '<p>' . $html . '</p>';
+			}
+		}
+		return $out . ( '' !== $list ? '</' . $list . '>' : '' );
 	}
 
 	/**

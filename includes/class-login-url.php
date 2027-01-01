@@ -8,8 +8,10 @@
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 class FWMSS_Login_URL {
+	// @client-only-start
 	const PAGE_404 = 'fwmss_404_page';
 	const CRON_404 = 'fwmss_404_refresh';
+	// @client-only-end
 
 	private static $is_old_login = false;
 
@@ -31,8 +33,10 @@ class FWMSS_Login_URL {
 		if ( ! self::active() ) { return; }
 		add_action( 'plugins_loaded', array( __CLASS__, 'detect' ), 1 );
 		add_action( 'wp_loaded', array( __CLASS__, 'route' ) );
+		// @client-only-start
 		add_action( self::CRON_404, array( __CLASS__, 'refresh_404' ) );
 		add_action( 'switch_theme', array( __CLASS__, 'reset_404' ) );
+		// @client-only-end
 		add_filter( 'site_url', array( __CLASS__, 'filter_site_url' ), 10, 4 );
 		add_filter( 'network_site_url', array( __CLASS__, 'filter_network_site_url' ), 10, 3 );
 		add_filter( 'wp_redirect', array( __CLASS__, 'filter_redirect' ), 10, 2 );
@@ -117,33 +121,20 @@ class FWMSS_Login_URL {
 			if ( is_user_logged_in() && ! isset( $_REQUEST['action'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing -- login page routing, WordPress itself checks this request.
 				self::go( admin_url() );
 			}
+			// The login screen itself. Its address is the only thing that changes, so WordPress keeps handling every login.
 			require_once ABSPATH . 'wp-login.php';
 			exit;
 		}
 	}
 
-	/** What a blocked visitor sees. */
+	/** What a blocked visitor gets: the chosen page, or an address where WordPress shows the site's own 404 page. */
 	private static function block() {
 		$to = self::destination();
 		if ( '' !== $to ) { self::go( $to ); }
-		// The saved copy is the full page. Page builders such as Elementor do not load their 404 page on wp-login.php.
-		self::show_404();
-		if ( is_admin() ) {
-			// Never render theme templates inside the admin context.
-			self::go( self::plain_404() );
-		}
-		global $pagenow, $wp_query;
-		$pagenow                = 'index.php'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride
-		$_SERVER['REQUEST_URI'] = '/' . str_repeat( '-/', 10 );
-		if ( ! defined( 'WP_USE_THEMES' ) ) {
-			define( 'WP_USE_THEMES', true ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress core constant, needed to load the theme's 404 page.
-		}
-		nocache_headers();
-		wp();
-		if ( isset( $wp_query ) ) { $wp_query->set_404(); }
-		status_header( 404 );
-		require_once ABSPATH . WPINC . '/template-loader.php';
-		exit;
+		// @client-only-start
+		self::show_404(); // The saved copy, at the address the visitor typed. Returns when there is none yet.
+		// @client-only-end
+		self::go( self::plain_404() );
 	}
 
 	/**
@@ -169,9 +160,10 @@ class FWMSS_Login_URL {
 
 	/** An address that does not exist, so the site shows its own 404 page there. */
 	private static function plain_404() {
-		return home_url( '/page-not-found/' );
+		return home_url( get_option( 'permalink_structure' ) ? '/page-not-found/' : '/?pagename=page-not-found' );
 	}
 
+	// @client-only-start
 	private static function sign( $kind, $body ) {
 		return wp_hash( 'fwmss404|' . $kind . '|' . $body, 'auth' );
 	}
@@ -235,6 +227,7 @@ class FWMSS_Login_URL {
 		}
 		update_option( self::PAGE_404, array( 't' => time(), 'k' => $kind, 'b' => $body, 'h' => self::sign( $kind, $body ) ), false );
 	}
+	// @client-only-end
 
 	private static function swap( $url, $scheme = null ) {
 		if ( false !== strpos( $url, 'wp-login.php?action=postpass' ) ) { return $url; }

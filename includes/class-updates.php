@@ -1,6 +1,7 @@
 <?php
 /**
- * Update control: block or allow updates for WordPress core, each plugin and each theme.
+ * Client build only: update control. Not included in the WordPress.org version.
+ * Blocks or allows updates for WordPress core, each plugin and each theme.
  * A blocked item does not show an update in WordPress and is never auto-updated.
  *
  * @package FWM_Security
@@ -29,6 +30,8 @@ class FWMSS_Updates {
 	 */
 	public static function init() {
 		add_filter( 'http_request_args', array( __CLASS__, 'filter_request' ), 99, 2 );
+		// Also for premium plugins that bring their own updater, for example Elementor Pro.
+		add_filter( 'site_transient_update_plugins', array( __CLASS__, 'strip_plugins' ), PHP_INT_MAX );
 		add_filter( 'site_transient_update_themes', array( __CLASS__, 'filter_themes' ), 99 );
 		add_filter( 'site_transient_update_core', array( __CLASS__, 'filter_core' ), 99 );
 		add_filter( 'auto_update_theme', array( __CLASS__, 'auto_theme' ), 99, 2 );
@@ -182,8 +185,7 @@ class FWMSS_Updates {
 	}
 
 	/**
-	 * Remove updates for blocked plugins from the update data. Used by the client
-	 * build to also stop premium plugins that bring their own updater (e.g. Elementor Pro).
+	 * Remove updates for blocked plugins from the update data, also of premium plugins that bring their own updater (e.g. Elementor Pro).
 	 *
 	 * @param mixed $t Update data.
 	 * @return mixed
@@ -198,15 +200,6 @@ class FWMSS_Updates {
 			}
 		}
 		return $t;
-	}
-
-	/**
-	 * True when the premium plugin blocker (client build only) is present.
-	 *
-	 * @return bool
-	 */
-	public static function full_build() {
-		return defined( 'FWMSS_UPDATES_ALL' );
 	}
 
 	/**

@@ -419,11 +419,13 @@ class FWMSS_2FA {
 	 */
 	public static function login_step() {
 		$token = isset( $_COOKIE['fwmss_2fa'] ) ? sanitize_text_field( wp_unslash( $_COOKIE['fwmss_2fa'] ) ) : '';
-		// phpcs:disable WordPress.Security.NonceVerification.Missing -- protected by the one-time login token cookie.
 		$posted = isset( $_SERVER['REQUEST_METHOD'] ) && 'POST' === $_SERVER['REQUEST_METHOD'];
+		if ( $posted && ( ! isset( $_POST['fwmss_2fa_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['fwmss_2fa_nonce'] ) ), self::ACTION . '_' . hash( 'sha256', $token ) ) ) ) {
+			wp_safe_redirect( add_query_arg( 'fwmss_2fa', 'expired', wp_login_url() ) );
+			exit;
+		}
 		$code   = isset( $_POST['fwmss_code'] ) ? sanitize_text_field( wp_unslash( $_POST['fwmss_code'] ) ) : '';
 		$done   = ! empty( $_POST['fwmss_done'] );
-		// phpcs:enable
 		$key = 'fwmss_2fa_' . hash( 'sha256', $token );
 		$t   = '' !== $token ? get_transient( $key ) : false;
 		if ( ! is_array( $t ) ) {
@@ -546,6 +548,8 @@ class FWMSS_2FA {
 		login_header( __( 'Two-factor login', 'fwm-security-shield' ), '', $errors );
 		$action = esc_url( site_url( 'wp-login.php?action=' . self::ACTION, 'login_post' ) );
 		echo '<form name="fwmss2fa" id="loginform" class="fwmss-2fa" action="' . $action . '" method="post" autocomplete="off">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
+
+		wp_nonce_field( self::ACTION . '_' . hash( 'sha256', $token ), 'fwmss_2fa_nonce', false );
 
 		if ( 'backup' === $mode ) {
 			echo '<h2>' . esc_html__( 'Save your backup codes', 'fwm-security-shield' ) . '</h2>';

@@ -26,8 +26,12 @@ class FWMSS_SSL {
 			add_action( 'init', array( __CLASS__, 'redirect' ), 1 );
 		}
 		if ( FWMSS::opt( 'ssl_mixed' ) ) {
-			add_action( 'template_redirect', array( __CLASS__, 'start_buffer' ), 0 );
-			add_action( 'login_init', array( __CLASS__, 'start_buffer' ), 0 );
+			// WordPress 6.9 and later: the whole page, in the output buffer that WordPress opens and closes itself.
+			add_filter( 'wp_template_enhancement_output_buffer', array( __CLASS__, 'fix_html' ), 9999 );
+			// The login page and older WordPress versions: the places where links are made.
+			foreach ( array( 'the_content', 'the_excerpt', 'widget_text', 'widget_block_content', 'post_thumbnail_html', 'wp_get_attachment_url', 'script_loader_src', 'style_loader_src', 'wp_get_custom_css', 'get_header_image_tag', 'get_custom_logo', 'login_headerurl', 'elementor/frontend/the_content' ) as $hook ) {
+				add_filter( $hook, array( __CLASS__, 'fix_html' ), 9999 );
+			}
 		}
 		add_action( 'wp_ajax_fwmss_ssl_check', array( __CLASS__, 'ajax_check' ) );
 		add_action( 'wp_ajax_fwmss_sr_plan', array( __CLASS__, 'ajax_plan' ) );
@@ -98,16 +102,6 @@ class FWMSS_SSL {
 	}
 
 	/**
-	 * Start the mixed content fixer.
-	 */
-	public static function start_buffer() {
-		if ( ! is_ssl() || is_admin() || wp_doing_ajax() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
-			return;
-		}
-		ob_start( array( __CLASS__, 'fix_buffer' ) );
-	}
-
-	/**
 	 * Hosts that belong to this site (with and without www).
 	 *
 	 * @return string[]
@@ -125,13 +119,13 @@ class FWMSS_SSL {
 	}
 
 	/**
-	 * Replace http:// links to this site with https:// in the page.
+	 * Mixed content fixer: replace http:// links to this site with https://.
 	 *
-	 * @param string $html Page HTML.
+	 * @param string $html Page, part of a page or a link.
 	 * @return string
 	 */
-	public static function fix_buffer( $html ) {
-		if ( ! is_string( $html ) || '' === $html || false === stripos( $html, 'http' ) ) {
+	public static function fix_html( $html ) {
+		if ( ! is_ssl() || is_admin() || ! is_string( $html ) || '' === $html || false === stripos( $html, 'http' ) ) {
 			return $html;
 		}
 		$from = array();
@@ -215,6 +209,20 @@ class FWMSS_SSL {
 	}
 
 	/**
+	 * Is this a plain site address: http(s), host, optional port and folder? Nothing else is accepted. Quotes, brackets,
+	 * spaces, ? and # could break out of the HTML attribute or script in which the old address stands.
+	 *
+	 * @param string $url URL.
+	 * @return bool
+	 */
+	public static function is_plain_url( $url ) {
+		return strlen( $url ) <= 500
+			&& 1 === preg_match( '#^https?://[\p{L}\p{N}](?:[\p{L}\p{N}_-]|\.(?=[\p{L}\p{N}]))*(?::\d{1,5})?(?:/(?:[\p{L}\p{N}._~-]|%[0-9a-f]{2})+)*$#iuD', $url )
+			&& ! preg_match( '/%(?:0[0-9a-f]|1[0-9a-f]|2[0267]|3[ce]|5c|60)/i', $url )
+			&& esc_url_raw( $url, array( 'http', 'https' ) ) === $url;
+	}
+
+	/**
 	 * Validate the old/new URL pair.
 	 *
 	 * @param string $from Old URL.
@@ -222,11 +230,15 @@ class FWMSS_SSL {
 	 * @return true|string True or an error message.
 	 */
 	private static function validate_pair( $from, $to ) {
-		if ( ! preg_match( '#^https?://[^\s/$.?\#].[^\s]*$#i', $from ) || ! preg_match( '#^https?://[^\s/$.?\#].[^\s]*$#i', $to ) ) {
-			return __( 'Please enter two full addresses that start with http:// or https://.', 'fwm-security-shield' );
+		if ( ! self::is_plain_url( $from ) || ! self::is_plain_url( $to ) ) {
+			return __( 'Please enter two site addresses that start with http:// or https://, for example https://example.com or https://example.com/blog. Quotes, spaces and other special characters are not allowed.', 'fwm-security-shield' );
 		}
 		if ( strtolower( $from ) === strtolower( $to ) ) {
 			return __( 'The old and new addresses are the same.', 'fwm-security-shield' );
+		}
+		// Links to another site also change where scripts load from, so this needs the right to post any HTML.
+		if ( strtolower( (string) wp_parse_url( $from, PHP_URL_HOST ) ) !== strtolower( (string) wp_parse_url( $to, PHP_URL_HOST ) ) && ! current_user_can( 'unfiltered_html' ) ) {
+			return __( 'This site does not allow your account to post unfiltered HTML, so you can only switch between http and https here.', 'fwm-security-shield' );
 		}
 		return true;
 	}
